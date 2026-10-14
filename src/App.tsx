@@ -1,0 +1,158 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Activity, ArrowLeftRight, ArrowRight, ArrowUpRight, Boxes, CalendarDays, CheckCircle2, ChevronRight, ClipboardCheck, Clock3, Download, Eye, FileText, FlaskConical, GraduationCap, Grid2X2, LayoutDashboard, List, LockKeyhole, Menu, Plus, Printer, RotateCcw, Search, ShieldCheck, Trash2, Wrench, X, type LucideIcon } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { EquipmentVisual } from '@/components/EquipmentVisual'
+import { AssetStatusBadge } from '@/components/AssetStatusBadge'
+import { WorkflowDialogs, type Workflow } from '@/components/WorkflowDialogs'
+import { mockService } from '@/lib/mock-service'
+import { REPORT_COLUMNS, calendarDaysUntil, lifecycleFlags, localDateISO, parseLocalDate, reportToCsv, type Asset, type Role, type Usage, type TechnicianUsage, type ReportRow } from '@/lib/domain'
+
+type Page = 'dashboard' | 'equipment' | 'borrowing' | 'maintenance' | 'reports'
+type Filter = 'All equipment' | 'Available' | 'In Use' | 'In Transit / Out for Calibration'
+const roleLabels: Record<Role, string> = { student: 'Student', technician: 'Technician', auditor: 'Auditor' }
+const roleDescriptions: Record<Role, string> = { student: 'Student / Researcher', technician: 'Laboratory Technician / Admin', auditor: 'Accreditation Auditor' }
+const roleIcons: Record<Role, LucideIcon> = { student: GraduationCap, technician: ShieldCheck, auditor: ClipboardCheck }
+const pages: { id: Page; name: string; icon: LucideIcon }[] = [
+  { id: 'dashboard', name: 'Overview', icon: LayoutDashboard }, { id: 'equipment', name: 'Equipment inventory', icon: Boxes }, { id: 'borrowing', name: 'Borrowing & returns', icon: ArrowLeftRight }, { id: 'maintenance', name: 'Lifecycle & maintenance', icon: Wrench }, { id: 'reports', name: 'Utilization reports', icon: FileText },
+]
+const dateText = (date: string) => parseLocalDate(date).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+const timestampText = (date: string) => new Date(date).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+function AlertBadges({ asset }: { asset: Asset }) {
+  const flags = lifecycleFlags(asset)
+  return <div className="asset-alert">{flags.calibrationDue && <span className="alert-chip"><Wrench size={10} /> Calibration Due</span>}{flags.replacementRecommended && <span className="alert-chip danger-chip"><RotateCcw size={10} /> Replacement Recommended</span>}</div>
+}
+function ReturnCountdown({ asset }: { asset: Asset }) {
+  if (!asset.estimatedReturn) return null
+  const days = calendarDaysUntil(asset.estimatedReturn)
+  return <span className={`countdown ${days < 0 ? 'overdue' : ''}`}><Clock3 size={12} />{days < 0 ? `${Math.abs(days)} day${days === -1 ? '' : 's'} overdue` : days === 0 ? 'Expected today' : `Expected in ${days} day${days === 1 ? '' : 's'}`}</span>
+}
+function Stat({ title, value, footer, icon: Icon, accent }: { title: string; value: number; footer: string; icon: LucideIcon; accent?: string }) {
+  return <div className="stat-card"><div className={`stat-icon ${accent ?? ''}`}><Icon size={17} strokeWidth={1.7} /></div><div className="stat-title">{title}</div><div className="stat-value">{String(value).padStart(2, '0')}</div><div className="stat-footer">{footer}</div></div>
+}
+
+export default function App() {
+  const [role, setRole] = useState<Role>('technician')
+  const roleRef = useRef(role); roleRef.current = role
+  const [page, setPage] = useState<Page>('dashboard')
+  const [assets, setAssets] = useState<Asset[]>([])
+  const [history, setHistory] = useState<(Usage | TechnicianUsage)[]>([])
+  const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
+  const [query, setQuery] = useState('')
+  const [filter, setFilter] = useState<Filter>('All equipment')
+  const [layout, setLayout] = useState<'grid' | 'list'>('grid')
+  const [workflow, setWorkflow] = useState<Workflow>(null)
+  const [mobileNav, setMobileNav] = useState(false)
+  const [resetOpen, setResetOpen] = useState(false)
+  const [toast, setToast] = useState<{ text: string; error?: boolean } | null>(null)
+  const [revision, setRevision] = useState(0)
+  const [today, setToday] = useState(localDateISO())
+  const [reportRows, setReportRows] = useState<ReportRow[]>([])
+  const [reportError, setReportError] = useState('')
+  const [reportLoading, setReportLoading] = useState(false)
+  const [term, setTerm] = useState('custom')
+  const [from, setFrom] = useState(() => { const d = new Date(); d.setDate(d.getDate() - 90); return localDateISO(d) })
+  const [to, setTo] = useState(localDateISO())
+  const canEdit = role === 'technician'
+  const canReport = role !== 'student'
+  const nav = pages.filter(item => role === 'student' ? !['maintenance', 'reports'].includes(item.id) : role === 'auditor' ? !['equipment', 'borrowing'].includes(item.id) : true)
+
+  const refresh = useCallback(async () => {
+    const selected = roleRef.current
+    const [nextAssets, nextHistory] = await Promise.all([mockService.listAssets(selected), mockService.listHistory(selected)])
+    if (roleRef.current === selected) { setAssets(nextAssets); setHistory(nextHistory); setRevision(n => n + 1); setLoadError('') }
+  }, [])
+  useEffect(() => {
+    let active = true
+    setLoading(true)
+    refresh().catch(e => { if (active) setLoadError(e instanceof Error ? e.message : 'Unable to load laboratory records.') }).finally(() => { if (active) setLoading(false) })
+    return () => { active = false }
+  }, [role, refresh])
+  useEffect(() => { if (!toast) return; const id = setTimeout(() => setToast(null), 4500); return () => clearTimeout(id) }, [toast])
+  useEffect(() => { const id = setInterval(() => setToday(localDateISO()), 60000); return () => clearInterval(id) }, [])
+  useEffect(() => {
+    let active = true
+    if (!canReport || page !== 'reports') { setReportRows([]); return }
+    setReportLoading(true); setReportError(''); setReportRows([])
+    mockService.reports(role, from, to).then(rows => { if (active) setReportRows(rows) }).catch(e => { if (active) setReportError(e instanceof Error ? e.message : 'Unable to generate report.') }).finally(() => { if (active) setReportLoading(false) })
+    return () => { active = false }
+  }, [role, page, canReport, from, to, revision])
+
+  function switchRole(next: Role) {
+    if (next === roleRef.current) return
+    roleRef.current = next
+    setHistory([]); setReportRows([]); setWorkflow(null); setToast(null); setRole(next)
+    setPage('dashboard'); setQuery(''); setFilter('All equipment'); setMobileNav(false)
+  }
+  function navigate(next: Page) { setPage(next); setQuery(''); setFilter('All equipment'); setMobileNav(false) }
+  async function success(message: string) { await refresh(); setWorkflow(null); setToast({ text: message }) }
+  function openAssetAction(asset: Asset) {
+    if (role === 'auditor') setWorkflow({ type: 'details', asset })
+    else if (asset.status === 'In Use') setWorkflow({ type: 'return', asset })
+    else if (asset.status === 'Available') setWorkflow({ type: 'checkout', asset })
+    else setWorkflow({ type: 'details', asset })
+  }
+  function actionLabel(asset: Asset) { return role === 'auditor' ? 'View compliance' : asset.status === 'Available' ? 'Quick checkout' : asset.status === 'In Use' ? 'Return asset' : 'View calibration details' }
+  const available = assets.filter(a => a.status === 'Available')
+  const inUse = assets.filter(a => a.status === 'In Use')
+  const inTransit = assets.filter(a => a.status === 'In Transit / Out for Calibration')
+  const flagged = assets.filter(a => { const f = lifecycleFlags(a, parseLocalDate(today)); return f.calibrationDue || f.replacementRecommended || a.condition === 'Needs Repair' })
+  const calibrationCount = assets.filter(a => lifecycleFlags(a, parseLocalDate(today)).calibrationDue).length
+  const replacementCount = assets.filter(a => lifecycleFlags(a, parseLocalDate(today)).replacementRecommended).length
+  const baseAssets = page === 'maintenance' ? assets.filter(a => flagged.includes(a) || a.status === 'In Transit / Out for Calibration') : page === 'borrowing' ? inUse : assets
+  const filtered = baseAssets.filter(a => (filter === 'All equipment' || a.status === filter) && `${a.id} ${a.name} ${a.model} ${a.manufacturer} ${a.serial}`.toLowerCase().includes(query.toLowerCase()))
+  const shown = page === 'dashboard' && role !== 'auditor' && !query && filter === 'All equipment' ? filtered.slice(0, 6) : filtered
+  const title = page === 'dashboard' ? role === 'auditor' ? 'Compliance overview' : 'Laboratory overview' : page === 'equipment' ? 'Equipment inventory' : page === 'borrowing' ? 'Borrowing & returns' : page === 'maintenance' ? 'Lifecycle & maintenance' : 'Accreditation & utilization reports'
+  const subtitle = page === 'dashboard' ? role === 'auditor' ? 'Inspect equipment condition, lifecycle dates and utilization records.' : 'A shared view of your equipment, availability and activity.' : page === 'equipment' ? 'Manage every serialized instrument in CpE Laboratory V313.' : page === 'borrowing' ? 'Return equipment and keep its utilization history up to date.' : page === 'maintenance' ? 'Keep calibration schedules and equipment lifecycles on track.' : 'Review and export the five-column laboratory utilization report.'
+  const RoleIcon = roleIcons[role]
+
+  function selectTerm(value: string) {
+    setTerm(value)
+    const ranges: Record<string, [string, string]> = { t1: ['2026-09-01', '2026-12-31'], t2: ['2027-01-01', '2027-04-30'], t3: ['2027-05-01', '2027-08-31'] }
+    if (ranges[value]) { setFrom(ranges[value][0]); setTo(ranges[value][1]) }
+  }
+  function downloadCsv() {
+    if (!canReport || reportError || reportLoading) return
+    const url = URL.createObjectURL(new Blob([reportToCsv(reportRows)], { type: 'text/csv;charset=utf-8;' }))
+    const a = document.createElement('a'); a.href = url; a.download = `V313_Utilization_${from}_${to}.csv`; a.click()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+    setToast({ text: 'Utilization report downloaded.' })
+  }
+
+  return <div className="shell">
+    <a href="#main-content" className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[100] focus:bg-white focus:p-3">Skip to content</a>
+    {mobileNav && <button aria-label="Close navigation" className="sidebar-shade" onClick={() => setMobileNav(false)} />}
+    <aside className={`sidebar no-print ${mobileNav ? 'open' : ''}`}>
+      <div className="brand"><div className="brand-mark"><Activity size={25} strokeWidth={1.8} /></div><div><div className="brand-name">V<span>313</span></div><div className="brand-sub">LABORATORY ASSETS</div></div></div>
+      <div className="nav-section">WORKSPACE</div>
+      <nav aria-label="Main navigation">{nav.map(item => <button key={item.id} className={`nav-item ${page === item.id ? 'active' : ''}`} onClick={() => navigate(item.id)} aria-current={page === item.id ? 'page' : undefined}><item.icon size={17} strokeWidth={1.65} />{item.name}{item.id === 'maintenance' && flagged.length > 0 && <span className="nav-count">{flagged.length}</span>}</button>)}</nav>
+      <div className="sidebar-bottom"><div className="lab-note"><div className="flex items-center gap-2 text-[11px] font-semibold text-[#4e6a56]"><FlaskConical size={14} /> CpE Laboratory V313</div><p>De La Salle University<br />Computer Engineering Department</p><div className="mt-3 flex items-center gap-1.5 text-[9px] text-[#6e8c77]"><span className="h-1.5 w-1.5 rounded-full bg-[#68a77f]" /> Software-only asset management</div></div><button className="flex items-center gap-2 px-2 text-[10px] text-[#97a49a] hover:text-[#006a4e]" onClick={() => setResetOpen(true)}><RotateCcw size={12} /> Reset demo data</button><div className="profile-row"><div className="profile-icon"><RoleIcon size={17} /></div><div><div className="profile-name">{roleLabels[role]} workspace</div><div className="profile-meta">{role === 'auditor' ? 'Read-only access' : 'V313 · Demo session'}</div></div><ChevronRight size={13} className="ml-auto text-[#a3afa6]" /></div></div>
+    </aside>
+    <div className="workspace"><header className="topbar no-print"><div className="flex items-center gap-3"><button className="mobile-menu" aria-label="Open navigation" onClick={() => setMobileNav(true)}><Menu size={19} /></button><div className="breadcrumb"><span>Workspace</span><ChevronRight size={12} /><strong>{pages.find(p => p.id === page)?.name}</strong></div></div><div className="role-switch"><span className="role-label">Preview as</span><div className="role-buttons" role="group" aria-label="Role switcher">{(['student', 'technician', 'auditor'] as Role[]).map(r => { const Icon = roleIcons[r]; return <button key={r} title={roleDescriptions[r]} className={`role-button ${role === r ? 'selected' : ''}`} aria-pressed={role === r} onClick={() => switchRole(r)}><Icon size={13} />{roleLabels[r]}</button> })}</div></div></header>
+      <main id="main-content" className="page">
+        <div className="page-heading"><div><div className="eyebrow">CpE Laboratory V313</div><h1>{title}</h1><p>{subtitle}</p></div><div className="page-tools">{canEdit && page === 'equipment' ? <Button onClick={() => setWorkflow({ type: 'add' })}><Plus size={15} /> Add equipment</Button> : page !== 'reports' ? <span className="date-label"><CalendarDays size={13} />{dateText(today)}</span> : null}</div></div>
+        {loading ? <div className="loading"><RotateCcw size={16} className="animate-spin" /> Loading laboratory records…</div> : loadError ? <div className="empty-state" role="alert"><h3>Unable to load records</h3><p>{loadError}</p><Button variant="outline" onClick={() => { setLoading(true); refresh().finally(() => setLoading(false)) }}>Try again</Button></div> : <>
+          {page === 'dashboard' && <div className="stats-grid"><Stat title="Total equipment" value={assets.length} footer="Serialized laboratory instruments" icon={Boxes} /><Stat title="Available for use" value={available.length} footer="Ready for your next session" icon={CheckCircle2} accent="green" /><Stat title="Currently in use" value={inUse.length} footer="Active equipment checkouts" icon={ArrowLeftRight} /><Stat title={role === 'student' ? 'Out for calibration' : 'Needs attention'} value={role === 'student' ? inTransit.length : flagged.length} footer={role === 'student' ? 'Expected return dates tracked' : 'Calibration & lifecycle review'} icon={Wrench} accent="amber" /></div>}
+          {(page === 'dashboard' || page === 'maintenance') && canReport && flagged.length > 0 && <div className="maintenance-banner"><div className="flex items-center gap-3"><div className="banner-icon"><Wrench size={17} strokeWidth={1.7} /></div><div><div className="text-[12px] font-semibold text-[#6d754b]">Lifecycle & maintenance alerts</div><div className="banner-text">{calibrationCount} calibration due · {replacementCount} replacement recommended · {inTransit.length} out for calibration</div></div></div>{page !== 'maintenance' && <Button variant="ghost" className="h-8 shrink-0 text-[10px] text-[#81894d]" onClick={() => navigate('maintenance')}>Review alerts <ArrowRight size={13} /></Button>}</div>}
+          {page === 'reports' && canReport ? <>
+            <div className="report-controls"><div><label htmlFor="report-term">Reporting period</label><select id="report-term" className="native-select" value={term} onChange={e => selectTerm(e.target.value)}><option value="custom">Custom date range</option><option value="t1">Term 1 · AY 2026–2027</option><option value="t2">Term 2 · AY 2026–2027</option><option value="t3">Term 3 · AY 2026–2027</option></select></div><div><label htmlFor="report-from">From</label><Input id="report-from" type="date" value={from} onChange={e => { setTerm('custom'); setFrom(e.target.value) }} /></div><div><label htmlFor="report-to">To</label><Input id="report-to" type="date" value={to} onChange={e => { setTerm('custom'); setTo(e.target.value) }} /></div><span className="report-stamp"><ShieldCheck size={14} /> Five-column format</span><p className="col-span-full m-0 text-[9px] text-[#96a196]">Term presets use a sample academic calendar. Use a custom date range for your official term dates.</p></div>
+            <div className="section-heading"><div><h2>Utilization report</h2><p>{reportRows.length} equipment records · Categorized hours for the selected period</p></div><div className="report-actions"><Button variant="outline" onClick={downloadCsv} disabled={reportLoading || !!reportError}><Download size={13} /> Export CSV</Button><Button onClick={() => { if (canReport && !reportError && !reportLoading) window.print() }} disabled={reportLoading || !!reportError}><Printer size={13} /> Print / Save PDF</Button></div></div>
+            <div className="print-only"><h1>Equipment Utilization Report</h1><p>De La Salle University · CpE Laboratory V313</p><p>Period: {from} to {to} · Generated {dateText(today)}</p></div>
+            {reportError ? <div className="form-error" role="alert">{reportError}</div> : reportLoading ? <div className="loading">Preparing report…</div> : <div className="data-table-wrap"><table className="data-table report-table" aria-label="Utilization report"><thead><tr>{REPORT_COLUMNS.map(col => <th key={col} scope="col">{col}</th>)}</tr></thead><tbody>{reportRows.map((row, i) => <tr key={i}>{REPORT_COLUMNS.map(col => <td key={col}>{row[col]}</td>)}</tr>)}</tbody></table></div>}
+          </> : <>
+            <div className="section-heading"><div><h2>{page === 'dashboard' ? role === 'auditor' ? 'Equipment compliance' : 'Equipment at a glance' : page === 'borrowing' ? 'Active equipment checkouts' : page === 'maintenance' ? 'Equipment requiring review' : 'All laboratory equipment'}</h2><p>{page === 'borrowing' ? 'Select an asset to log its return, usage hours and condition.' : page === 'maintenance' ? 'Three-year calibration and five-year replacement schedules.' : 'Browse instruments and their current availability.'}</p></div>{page === 'dashboard' && <Button variant="ghost" className="h-8 text-[10px] text-[#6b8975]" onClick={() => navigate(role === 'auditor' ? 'reports' : 'equipment')}>{role === 'auditor' ? 'View reports' : 'View inventory'}<ArrowUpRight size={13} /></Button>}</div>
+            <div className="toolbar"><div className="filter-tabs" aria-label="Filter equipment by status">{(['All equipment', 'Available', 'In Use', 'In Transit / Out for Calibration'] as Filter[]).map(f => <button key={f} className={`filter-tab ${filter === f ? 'active' : ''}`} aria-pressed={filter === f} onClick={() => setFilter(f)}>{f === 'In Transit / Out for Calibration' ? 'Out for calibration' : f}<span>{f === 'All equipment' ? baseAssets.length : baseAssets.filter(a => a.status === f).length}</span></button>)}</div><div className="toolbar-right flex items-center gap-3"><div className="search-wrap"><Search size={14} /><Input aria-label="Search equipment" placeholder="Search equipment, ID or model…" value={query} onChange={e => setQuery(e.target.value)} /></div>{page !== 'maintenance' && role !== 'auditor' && <div className="view-toggle" aria-label="Equipment layout"><button aria-label="Grid view" aria-pressed={layout === 'grid'} className={layout === 'grid' ? 'active' : ''} onClick={() => setLayout('grid')}><Grid2X2 size={14} /></button><button aria-label="List view" aria-pressed={layout === 'list'} className={layout === 'list' ? 'active' : ''} onClick={() => setLayout('list')}><List size={15} /></button></div>}</div></div>
+            {shown.length === 0 ? <div className="empty-state"><Boxes className="mx-auto text-[#b0bfb3]" size={32} strokeWidth={1.3} /><h3>{page === 'borrowing' && !query ? 'No active checkouts' : 'No matching equipment'}</h3><p>{page === 'borrowing' && !query ? 'Equipment returns will appear here when an asset is in use.' : 'Try another search or change the status filter.'}</p><Button variant="outline" className="mt-4 text-xs" onClick={() => { setQuery(''); setFilter('All equipment'); if (page === 'borrowing') navigate('equipment') }}>Browse equipment</Button></div> : layout === 'list' || page === 'maintenance' || role === 'auditor' ? <div className="data-table-wrap"><table className="data-table" aria-label={page === 'maintenance' ? 'Maintenance equipment' : 'Equipment inventory'}><thead><tr><th>Equipment</th><th>Status</th><th>Purchased</th><th>Last calibration</th><th>Condition / alerts</th><th>{role === 'auditor' ? 'Details' : 'Actions'}</th></tr></thead><tbody>{shown.map(asset => { const f = lifecycleFlags(asset); const isFlagged = canReport && (f.calibrationDue || f.replacementRecommended); return <tr key={asset.id} className={isFlagged ? 'flagged-row' : ''}><td><div className="table-name">{asset.name}</div><div className="table-model">{asset.id} · {asset.manufacturer} {asset.model}</div></td><td><AssetStatusBadge status={asset.status} />{asset.status === 'In Transit / Out for Calibration' && <div className="mt-2"><ReturnCountdown asset={asset} /></div>}</td><td>{dateText(asset.purchasedOn)}</td><td>{dateText(asset.lastCalibratedOn)}</td><td><span className="text-[10px]">{asset.condition}</span>{canReport && <AlertBadges asset={asset} />}</td><td><div className="flex items-center gap-2">{canEdit && page === 'maintenance' && asset.status === 'Available' ? <Button variant="outline" onClick={() => setWorkflow({ type: 'calibration', asset })}>Send for calibration</Button> : canEdit && asset.status === 'In Transit / Out for Calibration' && page === 'maintenance' ? <Button variant="outline" onClick={() => setWorkflow({ type: 'complete', asset })}>Complete calibration</Button> : <Button variant="outline" onClick={() => openAssetAction(asset)}>{actionLabel(asset)}</Button>}<Button variant="ghost" size="icon" aria-label={`View ${asset.id} details`} onClick={() => setWorkflow({ type: 'details', asset })}><Eye size={14} /></Button>{canEdit && page === 'equipment' && <Button variant="ghost" size="icon" aria-label={`Edit ${asset.id}`} onClick={() => setWorkflow({ type: 'edit', asset })}><Wrench size={14} /></Button>}{canEdit && page === 'equipment' && <Button variant="ghost" size="icon" aria-label={`Delete ${asset.id}`} onClick={() => setWorkflow({ type: 'delete', asset })}><Trash2 size={14} /></Button>}</div></td></tr> })}</tbody></table></div> : <div className="asset-grid">{shown.map(asset => <article key={asset.id} className="asset-card"><div className="asset-card-top"><span className="asset-id">{asset.id}</span><button className="text-[#9aa99e] hover:text-[#006a4e]" aria-label={`View ${asset.id} details`} onClick={() => setWorkflow({ type: 'details', asset })}><ArrowUpRight size={15} /></button></div><div className="asset-visual"><EquipmentVisual kind={asset.name} /></div><div className="asset-info"><h3>{asset.name}</h3><div className="asset-model">{asset.manufacturer} · {asset.model}</div><div className="mt-3"><AssetStatusBadge status={asset.status} /></div>{canReport && <AlertBadges asset={asset} />}{asset.status === 'In Transit / Out for Calibration' && <div className="mt-3"><ReturnCountdown asset={asset} /></div>}<div className="asset-meta"><span>{asset.condition === 'Serviceable / Good' ? 'Serviceable / Good' : asset.condition}</span><span>Purchased {parseLocalDate(asset.purchasedOn).getFullYear()}</span></div></div><div className="asset-action"><Button variant={asset.status === 'Available' ? 'outline' : 'secondary'} className={asset.status === 'Available' ? 'border-[#d5e7db] text-[#34754a] hover:bg-[#edf6f0]' : ''} onClick={() => openAssetAction(asset)}>{asset.status === 'Available' ? <Plus size={13} /> : asset.status === 'In Use' ? <ArrowLeftRight size={13} /> : <Clock3 size={13} />}{actionLabel(asset)}</Button>{canEdit && page === 'equipment' && <div className="mt-2 flex gap-2"><Button variant="ghost" onClick={() => setWorkflow({type:'edit',asset})}>Edit details</Button><Button variant="ghost" className="text-[#b86e5e]" onClick={() => setWorkflow({type:'delete',asset})}><Trash2 size={12} />Delete</Button></div>}</div></article>)}</div>}
+            {page === 'dashboard' && shown.length < filtered.length && <div className="mt-6 text-center"><Button variant="ghost" className="text-[11px] text-[#6f8a77]" onClick={() => navigate('equipment')}>View all {assets.length} instruments <ArrowRight size={13} /></Button></div>}
+          </>}
+        </>}
+        <footer className="footer-note no-print"><span><LockKeyhole size={10} /> {canEdit ? 'Borrower linkage is visible in the technician view.' : 'Borrower identities are excluded from this view.'}</span><span className="demo-label"><span className="h-1 w-1 rounded-full bg-[#baa979]" /> Interactive demo · Synthetic records</span></footer>
+      </main>
+    </div>
+    <WorkflowDialogs workflow={workflow} onClose={() => setWorkflow(null)} role={role} assets={assets} history={history} onSuccess={success} />
+    <Dialog open={resetOpen} onOpenChange={setResetOpen}><DialogContent className="max-w-[430px]"><DialogHeader><DialogTitle>Reset this demo session?</DialogTitle><DialogDescription>This restores the ten sample instruments and their synthetic history. Changes made in this browser session will be cleared.</DialogDescription></DialogHeader><div className="form-footer"><Button variant="outline" onClick={() => setResetOpen(false)}>Cancel</Button><Button onClick={async () => { await mockService.reset(); setResetOpen(false); await refresh(); setToast({ text: 'Sample equipment restored.' }) }}>Reset demo</Button></div></DialogContent></Dialog>
+    {toast && <div className={`toast-message no-print ${toast.error ? 'error' : ''}`} role="status"><CheckCircle2 size={16} className="shrink-0" />{toast.text}<button className="ml-3" aria-label="Dismiss notification" onClick={() => setToast(null)}><X size={13} /></button></div>}
+  </div>
+}

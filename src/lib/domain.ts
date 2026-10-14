@@ -1,0 +1,134 @@
+export type Role = 'student' | 'technician' | 'auditor'
+export type Category = 'Instructional' | 'Thesis/Research' | 'Others'
+export type AssetStatus = 'Available' | 'In Use' | 'In Transit / Out for Calibration'
+export type Condition = 'Serviceable / Good' | 'Minor Wear' | 'Needs Repair'
+
+export interface Asset {
+  id: string
+  name: string
+  model: string
+  manufacturer: string
+  serial: string
+  purchasedOn: string
+  lastCalibratedOn: string
+  status: AssetStatus
+  condition: Condition
+  remarks: string
+  transitStart?: string
+  estimatedReturn?: string
+}
+
+/** Public transaction shape. Borrower identity is deliberately a separate record. */
+export interface Usage {
+  id: string
+  assetId: string
+  category: Category
+  checkedOutAt: string
+  returnedAt?: string
+  hours: number
+  condition: Condition
+  remarks: string
+}
+
+export interface TechnicianUsage extends Usage { borrowerId: string }
+export interface BorrowerLink { usageId: string; borrowerId: string }
+export const CATEGORIES: Category[] = ['Instructional', 'Thesis/Research', 'Others']
+export const CONDITIONS: Condition[] = ['Serviceable / Good', 'Minor Wear', 'Needs Repair']
+export const ASSET_STATUSES: AssetStatus[] = ['Available', 'In Use', 'In Transit / Out for Calibration']
+export const REPORT_COLUMNS = ['Unit', 'Date Purchased', 'Hours Utilized', 'Remarks', 'Condition'] as const
+export type ReportRow = Record<(typeof REPORT_COLUMNS)[number], string>
+export type CategoryTotals = Record<Category, number> & { total: number }
+
+export function localDateISO(date = new Date()): string {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+}
+
+/** Calendar dates are constructed locally, avoiding UTC-midnight date shifts. */
+export function parseLocalDate(value: string): Date {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) throw new Error('Enter a valid date (YYYY-MM-DD).')
+  const [year, month, day] = value.split('-').map(Number)
+  const result = new Date(year, month - 1, day)
+  if (localDateISO(result) !== value) throw new Error('Enter a valid calendar date.')
+  return result
+}
+
+function anniversary(date: Date, years: number): Date {
+  // A February 29 anniversary falls on February 28 in a non-leap year.
+  const year = date.getFullYear() + years
+  const lastDay = new Date(year, date.getMonth() + 1, 0).getDate()
+  return new Date(year, date.getMonth(), Math.min(date.getDate(), lastDay))
+}
+
+export function lifecycleFlags(asset: Asset, now = new Date()) {
+  const today = parseLocalDate(localDateISO(now))
+  return {
+    calibrationDue: today >= anniversary(parseLocalDate(asset.lastCalibratedOn), 3),
+    replacementRecommended: today >= anniversary(parseLocalDate(asset.purchasedOn), 5),
+  }
+}
+
+export function calendarDaysUntil(value: string, now = new Date()): number {
+  const target = parseLocalDate(value)
+  // UTC is used only to measure distance between local calendar components (DST-safe).
+  return Math.round((Date.UTC(target.getFullYear(), target.getMonth(), target.getDate()) - Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())) / 86400000)
+}
+
+export function inclusiveDateRange(from: string, to: string) {
+  const start = parseLocalDate(from)
+  const end = parseLocalDate(to)
+  if (start > end) throw new Error('The end date must be on or after the start date.')
+  end.setHours(23, 59, 59, 999)
+  return { start, end }
+}
+
+export function categoryTotals(history: Usage[], from?: string, to?: string): CategoryTotals {
+  const totals: CategoryTotals = { Instructional: 0, 'Thesis/Research': 0, Others: 0, total: 0 }
+  const range = from && to ? inclusiveDateRange(from, to) : undefined
+  for (const entry of history) {
+    if (!entry.returnedAt) continue
+    const returned = new Date(entry.returnedAt)
+    if (range && (returned < range.start || returned > range.end)) continue
+    totals[entry.category] += entry.hours
+    totals.total += entry.hours
+  }
+  for (const key of [...CATEGORIES, 'total'] as const) totals[key] = Math.round(totals[key] * 100) / 100
+  return totals
+}
+
+export function buildReportRows(assets: Asset[], history: Usage[], from: string, to: string): ReportRow[] {
+  inclusiveDateRange(from, to)
+  return assets.map((asset) => {
+    const totals = categoryTotals(history.filter((usage) => usage.assetId === asset.id), from, to)
+    return {
+      Unit: `${asset.name} · ${asset.id} / ${asset.serial}`,
+      'Date Purchased': asset.purchasedOn,
+      'Hours Utilized': `${totals.total} h (Instructional: ${totals.Instructional} h; Thesis/Research: ${totals['Thesis/Research']} h; Others: ${totals.Others} h)`,
+      Remarks: asset.remarks,
+      Condition: asset.condition,
+    }
+  })
+}
+
+function csvCell(value: string): string {
+  // Prevent formula execution when a free-text ID, serial or note opens in Excel.
+  const safe = /^[\s]*[=+\-@\t\r]/.test(value) ? `'${value}` : value
+  return `"${safe.replace(/"/g, '""')}"`
+}
+
+export function reportToCsv(rows: ReportRow[]): string {
+  return '\uFEFF' + [REPORT_COLUMNS.map(csvCell).join(','), ...rows.map((row) => REPORT_COLUMNS.map((key) => csvCell(row[key])).join(','))].join('\r\n')
+}
+
+export function publicUsage(usage: Usage | TechnicianUsage): Usage {
+  // Enumerate the allowlist, rather than spreading an object that may gain private fields.
+  return {
+    id: usage.id,
+    assetId: usage.assetId,
+    category: usage.category,
+    checkedOutAt: usage.checkedOutAt,
+    ...(usage.returnedAt ? { returnedAt: usage.returnedAt } : {}),
+    hours: usage.hours,
+    condition: usage.condition,
+    remarks: usage.remarks,
+  }
+}
