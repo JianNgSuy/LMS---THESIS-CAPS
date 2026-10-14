@@ -1,0 +1,279 @@
+import { useRef, useState, type FormEvent } from 'react'
+import { AlertTriangle, ArrowRight, Check, LoaderCircle, Package } from 'lucide-react'
+import { CATEGORIES, CONDITIONS, lifecycleFlags, localDateISO, parseLocalDate, type Asset, type Category, type Condition, type Role, type TechnicianUsage, type Usage } from '../lib/domain'
+import { mockService } from '../lib/mock-service'
+import { Button } from './ui/button'
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from './ui/dialog'
+import { Input } from './ui/input'
+import { Label } from './ui/label'
+import { Textarea } from './ui/textarea'
+import { AssetStatusBadge } from './AssetStatusBadge'
+
+export type Workflow = { type: 'checkout' | 'return' | 'calibration' | 'complete' | 'edit' | 'delete' | 'details'; asset: Asset } | { type: 'add' } | null
+
+type WorkflowDialogsProps = {
+  workflow: Workflow
+  onClose: () => void
+  role: Role
+  assets: Asset[]
+  history: (Usage | TechnicianUsage)[]
+  onSuccess: (message: string) => Promise<void>
+}
+
+const titles = {
+  checkout: 'Quick checkout',
+  return: 'Return equipment',
+  calibration: 'Send for calibration',
+  complete: 'Complete calibration',
+  edit: 'Edit equipment',
+  delete: 'Delete equipment',
+  details: 'Equipment details',
+  add: 'Add equipment',
+}
+
+const descriptions = {
+  checkout: 'Enter your borrower ID, then choose a category to confirm checkout.',
+  return: 'Record the time used and the equipment condition on return.',
+  calibration: 'Record transit dates so the laboratory can track the expected return.',
+  complete: 'Confirm this equipment has returned and record its calibration date.',
+  edit: 'Keep the inventory and lifecycle records accurate.',
+  delete: 'Remove this unit from the active laboratory inventory.',
+  details: 'Equipment information, lifecycle dates, and utilization history.',
+  add: 'Register a serialized laboratory asset. New equipment starts as Available.',
+}
+
+function formatDate(value: string) {
+  return new Intl.DateTimeFormat('en-PH', { month: 'short', day: 'numeric', year: 'numeric' }).format(parseLocalDate(value))
+}
+
+function formatTimestamp(value: string) {
+  return new Intl.DateTimeFormat('en-PH', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }).format(new Date(value))
+}
+
+export function WorkflowDialogs(props: WorkflowDialogsProps) {
+  if (!props.workflow) return null
+  const key = `${props.workflow.type}-${'asset' in props.workflow ? props.workflow.asset.id : 'new'}`
+  return <WorkflowDialog key={key} {...props} workflow={props.workflow} />
+}
+
+function WorkflowDialog({ workflow, onClose, role, assets, history, onSuccess }: WorkflowDialogsProps & { workflow: NonNullable<Workflow> }) {
+  const asset = 'asset' in workflow ? workflow.asset : undefined
+  const today = localDateISO()
+  const [busy, setBusy] = useState(false)
+  const busyRef = useRef(false)
+  const [error, setError] = useState('')
+  const [borrowerId, setBorrowerId] = useState('')
+  const [hours, setHours] = useState('')
+  const [condition, setCondition] = useState<Condition>(asset?.condition ?? 'Serviceable / Good')
+  const [remarks, setRemarks] = useState('')
+  const [transitStart, setTransitStart] = useState(today)
+  const [estimatedReturn, setEstimatedReturn] = useState('')
+  const [calibrationDate, setCalibrationDate] = useState(today)
+  const [confirmed, setConfirmed] = useState(false)
+  const [draft, setDraft] = useState<Asset>(() => asset ? { ...asset } : {
+    id: '', name: '', model: '', manufacturer: '', serial: '', purchasedOn: today,
+    lastCalibratedOn: today, status: 'Available', condition: 'Serviceable / Good', remarks: '',
+  })
+
+  const canBorrow = role === 'student' || role === 'technician'
+  const canManage = role === 'technician'
+  const denied = workflow.type !== 'details' && ((workflow.type === 'checkout' || workflow.type === 'return') ? !canBorrow : !canManage)
+  const updateDraft = <K extends keyof Asset,>(key: K, value: Asset[K]) => setDraft((previous) => ({ ...previous, [key]: value }))
+
+  async function perform(action: () => Promise<void>, success: string) {
+    if (busyRef.current) return
+    if (denied) {
+      setError('Your selected role cannot perform this action.')
+      return
+    }
+    busyRef.current = true
+    setBusy(true)
+    setError('')
+    try {
+      await action()
+      await onSuccess(success)
+      onClose()
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'This action could not be completed. Please try again.')
+    } finally {
+      busyRef.current = false
+      setBusy(false)
+    }
+  }
+
+  function submitCheckout(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!asset) return
+    if (!borrowerId.trim()) { setError('Enter a borrower ID to continue.'); return }
+    if (borrowerId.trim().length > 100) { setError('Borrower ID must be 100 characters or fewer.'); return }
+    const submitter = (event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null
+    const selected = submitter?.value || 'Instructional'
+    const category = CATEGORIES.includes(selected as Category) ? selected as Category : 'Instructional'
+    void perform(() => mockService.checkout(role, { assetId: asset.id, borrowerId, category }), `${asset.id} checked out for ${category.toLowerCase()} use.`)
+  }
+
+  function submitReturn(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!asset) return
+    const utilizedHours = Number(hours)
+    if (!hours || !Number.isFinite(utilizedHours) || utilizedHours < 0.01) { setError('Enter at least 0.01 utilized hours.'); return }
+    if (!remarks.trim()) { setError('Enter condition remarks for the return record.'); return }
+    void perform(() => mockService.returnAsset(role, { assetId: asset.id, hours: utilizedHours, condition, remarks }), `${asset.id} returned. ${utilizedHours} utilized hours recorded.`)
+  }
+
+  function submitCalibration(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!asset) return
+    if (!transitStart || !estimatedReturn) { setError('Enter the transit start and estimated return dates.'); return }
+    if (transitStart > today) { setError('Transit start cannot be in the future.'); return }
+    if (estimatedReturn < transitStart) { setError('Estimated return must be on or after transit start.'); return }
+    void perform(() => mockService.sendForCalibration(role, { assetId: asset.id, transitStart, estimatedReturn }), `${asset.id} marked out for calibration.`)
+  }
+
+  function submitComplete(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!asset) return
+    if (!calibrationDate) { setError('Enter the completed calibration date.'); return }
+    if (!confirmed) { setError('Confirm that the unit has returned and its calibration is complete.'); return }
+    void perform(() => mockService.completeCalibration(role, asset.id, calibrationDate), `${asset.id} calibration completed. Equipment is available.`)
+  }
+
+  function submitAsset(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    for (const [key, label] of [['id', 'Asset ID'], ['name', 'Equipment name'], ['model', 'Model'], ['manufacturer', 'Manufacturer'], ['serial', 'Serial number']] as const) {
+      if (!draft[key].trim()) { setError(`${label} is required.`); return }
+    }
+    if (workflow.type === 'add' && assets.some((entry) => entry.id.toLowerCase() === draft.id.trim().toLowerCase())) {
+      setError('This asset ID already exists. Enter a unique ID.'); return
+    }
+    if (!draft.purchasedOn || !draft.lastCalibratedOn) { setError('Purchase and last calibration dates are required.'); return }
+    if (draft.purchasedOn > today || draft.lastCalibratedOn > today) { setError('Purchase and calibration dates cannot be in the future.'); return }
+    void perform(() => mockService.saveAsset(role, draft), `${draft.id.trim()} ${workflow.type === 'add' ? 'added to inventory' : 'updated'}.`)
+  }
+
+  const footer = (label: string, destructive = false) => (
+    <div className="form-footer">
+      <Button type="button" variant="outline" disabled={busy} onClick={onClose}>Cancel</Button>
+      <Button type="submit" variant={destructive ? 'destructive' : 'default'} disabled={busy}>
+        {busy ? <LoaderCircle className="size-4 animate-spin" aria-hidden="true" /> : destructive ? <AlertTriangle className="size-4" aria-hidden="true" /> : <Check className="size-4" aria-hidden="true" />}
+        {busy ? 'Saving…' : label}
+      </Button>
+    </div>
+  )
+  const errorMessage = error ? <p id="workflow-error" className="form-error" role="alert"><AlertTriangle className="size-4 shrink-0" aria-hidden="true" />{error}</p> : null
+  const assetHistory = asset ? history.filter((entry) => entry.assetId === asset.id).sort((a, b) => b.checkedOutAt.localeCompare(a.checkedOutAt)) : []
+  const flags = asset ? lifecycleFlags(asset) : null
+
+  return (
+    <Dialog open onOpenChange={(open) => { if (!open && !busyRef.current) onClose() }}>
+      <DialogContent className={`max-h-[90vh] overflow-y-auto ${workflow.type === 'details' ? 'sm:max-w-[620px]' : 'sm:max-w-[520px]'}`} onEscapeKeyDown={(event) => { if (busyRef.current) event.preventDefault() }} onPointerDownOutside={(event) => { if (busyRef.current) event.preventDefault() }}>
+        <DialogHeader>
+          <DialogTitle>{titles[workflow.type]}</DialogTitle>
+          <DialogDescription>{descriptions[workflow.type]}</DialogDescription>
+        </DialogHeader>
+
+        {asset && <div className="asset-summary">
+          <div className="asset-summary-icon"><Package className="size-5" aria-hidden="true" /></div>
+          <div><strong>{asset.name}</strong><span>{asset.id} · {asset.manufacturer} {asset.model}</span></div>
+          <AssetStatusBadge status={asset.status} />
+        </div>}
+
+        {denied ? <p className="form-error" role="alert">Your selected role has read-only access to this workflow.</p> : <>
+          {workflow.type === 'checkout' && <form noValidate onSubmit={submitCheckout} aria-describedby={error ? 'workflow-error' : undefined}>
+            <div className="form-field">
+              <Label htmlFor="checkout-borrower">Borrower ID</Label>
+              <Input id="checkout-borrower" autoFocus autoComplete="off" placeholder="e.g. 12345678" value={borrowerId} onChange={(event) => setBorrowerId(event.target.value)} maxLength={100} disabled={busy} required aria-invalid={Boolean(error)} />
+              <p className="field-hint">Your ID is recorded privately and is visible only to laboratory technicians.</p>
+            </div>
+            <div className="form-field">
+              <Label>Choose a category to confirm checkout</Label>
+              <div className="category-selector" role="group" aria-label="Usage category and checkout confirmation">
+                {CATEGORIES.map((category) => <Button key={category} type="submit" name="category" value={category} variant="outline" disabled={busy} className="category-option">
+                  <span>{category}</span>{busy ? <LoaderCircle className="size-4 animate-spin" aria-hidden="true" /> : <ArrowRight className="size-4" aria-hidden="true" />}
+                </Button>)}
+              </div>
+              <p className="field-hint">Pressing Enter confirms Instructional use.</p>
+            </div>
+            {errorMessage}
+          </form>}
+
+          {workflow.type === 'return' && <form noValidate onSubmit={submitReturn} aria-describedby={error ? 'workflow-error' : undefined}>
+            <div className="field-grid">
+              <div className="form-field"><Label htmlFor="return-hours">Total hours utilized</Label><Input id="return-hours" autoFocus type="number" inputMode="decimal" min="0.01" step="0.25" placeholder="e.g. 2.5" value={hours} onChange={(event) => setHours(event.target.value)} disabled={busy} required /></div>
+              <div className="form-field"><Label htmlFor="return-condition">Condition upon return</Label><select id="return-condition" className="native-select" value={condition} onChange={(event) => setCondition(event.target.value as Condition)} disabled={busy}>{CONDITIONS.map((value) => <option key={value}>{value}</option>)}</select></div>
+            </div>
+            <div className="form-field"><Label htmlFor="return-remarks">Condition remarks</Label><Textarea id="return-remarks" placeholder="Describe the condition after use…" value={remarks} onChange={(event) => setRemarks(event.target.value)} disabled={busy} required rows={3} /></div>
+            {errorMessage}{footer('Confirm return')}
+          </form>}
+
+          {workflow.type === 'calibration' && <form noValidate onSubmit={submitCalibration} aria-describedby={error ? 'workflow-error' : undefined}>
+            <div className="field-grid">
+              <div className="form-field"><Label htmlFor="transit-start">Transit start date</Label><Input id="transit-start" type="date" value={transitStart} max={today} onChange={(event) => setTransitStart(event.target.value)} disabled={busy} required /></div>
+              <div className="form-field"><Label htmlFor="estimated-return">Estimated return date</Label><Input id="estimated-return" type="date" value={estimatedReturn} min={transitStart} onChange={(event) => setEstimatedReturn(event.target.value)} disabled={busy} required /></div>
+            </div>
+            <p className="field-hint">This equipment will be unavailable for checkout until its calibration is completed.</p>
+            {errorMessage}{footer('Send for calibration')}
+          </form>}
+
+          {workflow.type === 'complete' && <form noValidate onSubmit={submitComplete} aria-describedby={error ? 'workflow-error' : undefined}>
+            <div className="form-field"><Label htmlFor="calibration-date">Completed calibration date</Label><Input id="calibration-date" type="date" value={calibrationDate} min={asset?.transitStart} max={today} onChange={(event) => setCalibrationDate(event.target.value)} disabled={busy} required /></div>
+            <label className="confirmation-check" htmlFor="calibration-confirm"><input id="calibration-confirm" type="checkbox" checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} disabled={busy} /><span>I confirm this unit has returned to V313 and its calibration is complete.</span></label>
+            {errorMessage}{footer('Complete calibration')}
+          </form>}
+
+          {(workflow.type === 'add' || workflow.type === 'edit') && <form noValidate onSubmit={submitAsset} aria-describedby={error ? 'workflow-error' : undefined}>
+            <div className="field-grid">
+              <div className="form-field"><Label htmlFor="asset-id">Asset ID</Label><Input id="asset-id" autoFocus={workflow.type === 'add'} readOnly={workflow.type === 'edit'} value={draft.id} placeholder="V313-011" onChange={(event) => updateDraft('id', event.target.value)} disabled={busy} required /></div>
+              <div className="form-field"><Label htmlFor="asset-serial">Serial number</Label><Input id="asset-serial" value={draft.serial} placeholder="Manufacturer serial" onChange={(event) => updateDraft('serial', event.target.value)} disabled={busy} required /></div>
+            </div>
+            <div className="form-field"><Label htmlFor="asset-name">Equipment name</Label><Input id="asset-name" value={draft.name} placeholder="Digital Storage Oscilloscope" onChange={(event) => updateDraft('name', event.target.value)} disabled={busy} required /></div>
+            <div className="field-grid">
+              <div className="form-field"><Label htmlFor="asset-manufacturer">Manufacturer</Label><Input id="asset-manufacturer" value={draft.manufacturer} placeholder="e.g. Rigol" onChange={(event) => updateDraft('manufacturer', event.target.value)} disabled={busy} required /></div>
+              <div className="form-field"><Label htmlFor="asset-model">Model</Label><Input id="asset-model" value={draft.model} placeholder="e.g. DS1054Z" onChange={(event) => updateDraft('model', event.target.value)} disabled={busy} required /></div>
+              <div className="form-field"><Label htmlFor="asset-purchased">Date purchased</Label><Input id="asset-purchased" type="date" max={today} value={draft.purchasedOn} onChange={(event) => updateDraft('purchasedOn', event.target.value)} disabled={busy} required /></div>
+              <div className="form-field"><Label htmlFor="asset-calibrated">Last calibration date</Label><Input id="asset-calibrated" type="date" max={today} value={draft.lastCalibratedOn} onChange={(event) => updateDraft('lastCalibratedOn', event.target.value)} disabled={busy} required /></div>
+              <div className="form-field"><Label htmlFor="asset-condition">Physical condition</Label><select id="asset-condition" className="native-select" value={draft.condition} onChange={(event) => updateDraft('condition', event.target.value as Condition)} disabled={busy}>{CONDITIONS.map((value) => <option key={value}>{value}</option>)}</select></div>
+              <div className="form-field"><Label htmlFor="asset-status">Current status</Label><Input id="asset-status" value={draft.status} readOnly /><p className="field-hint">Managed through checkout, return, and calibration.</p></div>
+              {draft.status === 'In Transit / Out for Calibration' && <>
+                <div className="form-field"><Label htmlFor="asset-transit">Transit start date</Label><Input id="asset-transit" type="date" max={today} value={draft.transitStart ?? ''} onChange={(event) => updateDraft('transitStart', event.target.value)} disabled={busy} required /></div>
+                <div className="form-field"><Label htmlFor="asset-return">Estimated return date</Label><Input id="asset-return" type="date" min={draft.transitStart} value={draft.estimatedReturn ?? ''} onChange={(event) => updateDraft('estimatedReturn', event.target.value)} disabled={busy} required /></div>
+              </>}
+            </div>
+            <div className="form-field"><Label htmlFor="asset-remarks">Maintenance / condition remarks</Label><Textarea id="asset-remarks" rows={3} value={draft.remarks} placeholder="Latest maintenance or condition notes…" onChange={(event) => updateDraft('remarks', event.target.value)} disabled={busy} /></div>
+            {errorMessage}{footer(workflow.type === 'add' ? 'Add equipment' : 'Save changes')}
+          </form>}
+
+          {workflow.type === 'delete' && asset && <form onSubmit={(event) => { event.preventDefault(); void perform(() => mockService.deleteAsset(role, asset.id), `${asset.id} removed from inventory.`) }}>
+            <div className="delete-warning"><AlertTriangle className="size-5 shrink-0" aria-hidden="true" /><p>Delete <strong>{asset.id}</strong> from the active inventory? Existing usage histories are retained. This action cannot be undone from the inventory.</p></div>
+            {asset.status !== 'Available' && <p className="form-error">Return this unit or complete its calibration before deleting it.</p>}
+            {errorMessage}<div className="form-footer"><Button type="button" variant="outline" onClick={onClose} disabled={busy}>Cancel</Button><Button type="submit" variant="destructive" disabled={busy || asset.status !== 'Available'}>{busy && <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />}Delete equipment</Button></div>
+          </form>}
+
+          {workflow.type === 'details' && asset && <>
+            <dl className="detail-grid">
+              <div><dt>Manufacturer / model</dt><dd>{asset.manufacturer} · {asset.model}</dd></div>
+              <div><dt>Serial number</dt><dd>{asset.serial}</dd></div>
+              <div><dt>Date purchased</dt><dd>{formatDate(asset.purchasedOn)}</dd></div>
+              <div><dt>Last calibration</dt><dd>{formatDate(asset.lastCalibratedOn)}</dd></div>
+              <div><dt>Physical condition</dt><dd>{asset.condition}</dd></div>
+              <div><dt>Lifecycle status</dt><dd>{flags?.calibrationDue ? 'Calibration due' : 'Calibration current'}{flags?.replacementRecommended && ' · Replacement recommended'}</dd></div>
+              {asset.transitStart && <div><dt>Transit started</dt><dd>{formatDate(asset.transitStart)}</dd></div>}
+              {asset.estimatedReturn && <div><dt>Estimated return</dt><dd>{formatDate(asset.estimatedReturn)}</dd></div>}
+              <div className="detail-full"><dt>Latest remarks</dt><dd>{asset.remarks || 'No remarks recorded.'}</dd></div>
+            </dl>
+            <section className="asset-history" aria-labelledby="history-title">
+              <div className="section-heading"><h3 id="history-title">Utilization history</h3><span>{assetHistory.length} {assetHistory.length === 1 ? 'record' : 'records'}</span></div>
+              {assetHistory.length === 0 ? <p className="field-hint">No utilization records for this equipment yet.</p> : <ul className="history-list">{assetHistory.map((entry) => <li key={entry.id}>
+                <div className="history-heading"><strong>{entry.category}</strong><span>{entry.returnedAt ? `${entry.hours} h utilized` : 'Currently in use'}</span></div>
+                <p>Checked out {formatTimestamp(entry.checkedOutAt)}</p>
+                {entry.returnedAt && <p>Returned {formatTimestamp(entry.returnedAt)} · {entry.condition}</p>}
+                {role === 'technician' && 'borrowerId' in entry && <p className="private-borrower">Borrower ID: <strong>{entry.borrowerId}</strong></p>}
+              </li>)}</ul>}
+            </section>
+            <div className="form-footer"><Button type="button" variant="outline" onClick={onClose}>Close details</Button></div>
+          </>}
+        </>}
+      </DialogContent>
+    </Dialog>
+  )
+}
