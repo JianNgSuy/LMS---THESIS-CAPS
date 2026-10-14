@@ -1,13 +1,15 @@
-import { useRef, useState, type FormEvent } from 'react'
-import { AlertTriangle, ArrowRight, Check, LoaderCircle, Package } from 'lucide-react'
-import { CATEGORIES, CONDITIONS, lifecycleFlags, localDateISO, parseLocalDate, type Asset, type Category, type Condition, type Role, type TechnicianUsage, type Usage } from '../lib/domain'
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
+import { AlertTriangle, ArrowRight, Check, LoaderCircle, Package, Upload, X } from 'lucide-react'
+import { CATEGORIES, CONDITIONS, LABORATORIES, lifecycleFlags, localDateISO, parseLocalDate, type Asset, type Category, type Condition, type LaboratoryRoom, type Role, type TechnicianUsage, type Usage } from '../lib/domain'
 import { mockService } from '../lib/mock-service'
+import { PHOTO_ACCEPT, normalizeEquipmentPhoto } from '../lib/photo'
 import { Button } from './ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from './ui/dialog'
 import { Input } from './ui/input'
 import { Label } from './ui/label'
 import { Textarea } from './ui/textarea'
 import { AssetStatusBadge } from './AssetStatusBadge'
+import { AssetPhoto } from './AssetPhoto'
 
 export type Workflow = { type: 'checkout' | 'return' | 'calibration' | 'complete' | 'edit' | 'delete' | 'details'; asset: Asset } | { type: 'add' } | null
 
@@ -18,6 +20,7 @@ type WorkflowDialogsProps = {
   assets: Asset[]
   history: (Usage | TechnicianUsage)[]
   onSuccess: (message: string) => Promise<void>
+  defaultRoom?: LaboratoryRoom
 }
 
 const titles = {
@@ -52,11 +55,11 @@ function formatTimestamp(value: string) {
 
 export function WorkflowDialogs(props: WorkflowDialogsProps) {
   if (!props.workflow) return null
-  const key = `${props.workflow.type}-${'asset' in props.workflow ? props.workflow.asset.id : 'new'}`
+  const key = `${props.workflow.type}-${'asset' in props.workflow ? props.workflow.asset.id : `new-${props.defaultRoom ?? 'V313'}`}`
   return <WorkflowDialog key={key} {...props} workflow={props.workflow} />
 }
 
-function WorkflowDialog({ workflow, onClose, role, assets, history, onSuccess }: WorkflowDialogsProps & { workflow: NonNullable<Workflow> }) {
+function WorkflowDialog({ workflow, onClose, role, assets, history, onSuccess, defaultRoom = 'V313' }: WorkflowDialogsProps & { workflow: NonNullable<Workflow> }) {
   const asset = 'asset' in workflow ? workflow.asset : undefined
   const today = localDateISO()
   const [busy, setBusy] = useState(false)
@@ -70,18 +73,51 @@ function WorkflowDialog({ workflow, onClose, role, assets, history, onSuccess }:
   const [estimatedReturn, setEstimatedReturn] = useState('')
   const [calibrationDate, setCalibrationDate] = useState(today)
   const [confirmed, setConfirmed] = useState(false)
+  const photoInputRef = useRef<HTMLInputElement>(null)
+  const photoRequestRef = useRef(0)
+  const photoProcessingRef = useRef(false)
+  const [photoProcessing, setPhotoProcessing] = useState(false)
+  const [photoError, setPhotoError] = useState('')
   const [draft, setDraft] = useState<Asset>(() => asset ? { ...asset } : {
-    id: '', name: '', model: '', manufacturer: '', serial: '', purchasedOn: today,
+    id: '', name: '', model: '', manufacturer: '', serial: '', room: defaultRoom, purchasedOn: today,
     lastCalibratedOn: today, status: 'Available', condition: 'Serviceable / Good', remarks: '',
   })
+  useEffect(() => () => { photoRequestRef.current += 1 }, [])
 
   const canBorrow = role === 'student' || role === 'technician'
   const canManage = role === 'technician'
   const denied = workflow.type !== 'details' && ((workflow.type === 'checkout' || workflow.type === 'return') ? !canBorrow : !canManage)
   const updateDraft = <K extends keyof Asset,>(key: K, value: Asset[K]) => setDraft((previous) => ({ ...previous, [key]: value }))
 
+  async function uploadPhoto(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.currentTarget.files?.[0]
+    event.currentTarget.value = ''
+    if (!file || busyRef.current || photoProcessingRef.current) return
+    const request = ++photoRequestRef.current
+    photoProcessingRef.current = true
+    setPhotoProcessing(true)
+    setPhotoError('')
+    try {
+      const photoDataUrl = await normalizeEquipmentPhoto(file)
+      if (request === photoRequestRef.current) updateDraft('photoDataUrl', photoDataUrl)
+    } catch (cause) {
+      if (request === photoRequestRef.current) setPhotoError(cause instanceof Error ? cause.message : 'This photo could not be processed. Choose another image.')
+    } finally {
+      if (request === photoRequestRef.current) {
+        photoProcessingRef.current = false
+        setPhotoProcessing(false)
+      }
+    }
+  }
+
+  function removePhoto() {
+    updateDraft('photoDataUrl', undefined)
+    setPhotoError('')
+    if (photoInputRef.current) photoInputRef.current.value = ''
+  }
+
   async function perform(action: () => Promise<void>, success: string) {
-    if (busyRef.current) return
+    if (busyRef.current || photoProcessingRef.current) return
     if (denied) {
       setError('Your selected role cannot perform this action.')
       return
@@ -140,6 +176,7 @@ function WorkflowDialog({ workflow, onClose, role, assets, history, onSuccess }:
 
   function submitAsset(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    if (photoProcessingRef.current) return
     for (const [key, label] of [['id', 'Asset ID'], ['name', 'Equipment name'], ['model', 'Model'], ['manufacturer', 'Manufacturer'], ['serial', 'Serial number']] as const) {
       if (!draft[key].trim()) { setError(`${label} is required.`); return }
     }
@@ -154,9 +191,9 @@ function WorkflowDialog({ workflow, onClose, role, assets, history, onSuccess }:
   const footer = (label: string, destructive = false) => (
     <div className="form-footer">
       <Button type="button" variant="outline" disabled={busy} onClick={onClose}>Cancel</Button>
-      <Button type="submit" variant={destructive ? 'destructive' : 'default'} disabled={busy}>
-        {busy ? <LoaderCircle className="size-4 animate-spin" aria-hidden="true" /> : destructive ? <AlertTriangle className="size-4" aria-hidden="true" /> : <Check className="size-4" aria-hidden="true" />}
-        {busy ? 'Saving…' : label}
+      <Button type="submit" variant={destructive ? 'destructive' : 'default'} disabled={busy || photoProcessing}>
+        {busy || photoProcessing ? <LoaderCircle className="size-4 animate-spin" aria-hidden="true" /> : destructive ? <AlertTriangle className="size-4" aria-hidden="true" /> : <Check className="size-4" aria-hidden="true" />}
+        {busy ? 'Saving…' : photoProcessing ? 'Preparing photo…' : label}
       </Button>
     </div>
   )
@@ -174,7 +211,7 @@ function WorkflowDialog({ workflow, onClose, role, assets, history, onSuccess }:
 
         {asset && <div className="asset-summary">
           <div className="asset-summary-icon"><Package className="size-5" aria-hidden="true" /></div>
-          <div><strong>{asset.name}</strong><span>{asset.id} · {asset.manufacturer} {asset.model}</span></div>
+          <div><strong>{asset.name}</strong><span>{asset.id} · {asset.manufacturer} {asset.model} · {asset.room}</span></div>
           <AssetStatusBadge status={asset.status} />
         </div>}
 
@@ -217,16 +254,31 @@ function WorkflowDialog({ workflow, onClose, role, assets, history, onSuccess }:
 
           {workflow.type === 'complete' && <form noValidate onSubmit={submitComplete} aria-describedby={error ? 'workflow-error' : undefined}>
             <div className="form-field"><Label htmlFor="calibration-date">Completed calibration date</Label><Input id="calibration-date" type="date" value={calibrationDate} min={asset?.transitStart} max={today} onChange={(event) => setCalibrationDate(event.target.value)} disabled={busy} required /></div>
-            <label className="confirmation-check" htmlFor="calibration-confirm"><input id="calibration-confirm" type="checkbox" checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} disabled={busy} /><span>I confirm this unit has returned to V313 and its calibration is complete.</span></label>
+            <label className="confirmation-check" htmlFor="calibration-confirm"><input id="calibration-confirm" type="checkbox" checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} disabled={busy} /><span>I confirm this unit has returned to {asset?.room} and its calibration is complete.</span></label>
             {errorMessage}{footer('Complete calibration')}
           </form>}
 
           {(workflow.type === 'add' || workflow.type === 'edit') && <form noValidate onSubmit={submitAsset} aria-describedby={error ? 'workflow-error' : undefined}>
+            <div className="form-field">
+              <Label>Equipment photo <span className="font-normal">(optional)</span></Label>
+              <div className="photo-editor">
+                <AssetPhoto asset={draft} className="photo-editor-preview" />
+                <div className="photo-editor-controls">
+                  <input ref={photoInputRef} className="photo-input" type="file" accept={PHOTO_ACCEPT} aria-label="Upload equipment photo" onChange={(event) => { void uploadPhoto(event) }} disabled={busy || photoProcessing} />
+                  <Button type="button" variant="outline" disabled={busy || photoProcessing} onClick={() => photoInputRef.current?.click()}><Upload className="size-4" aria-hidden="true" />{draft.photoDataUrl ? 'Change photo' : 'Upload photo'}</Button>
+                  {draft.photoDataUrl && <Button type="button" variant="ghost" disabled={busy || photoProcessing} onClick={removePhoto}><X className="size-4" aria-hidden="true" />Remove</Button>}
+                  <p className="field-hint">JPG, PNG, WebP, GIF, AVIF, or BMP · up to 10 MB.<br />Photos are resized automatically to fit the equipment frame.</p>
+                </div>
+              </div>
+              {photoProcessing && <p className="photo-status" role="status"><LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" />Preparing photo…</p>}
+              {photoError && <p className="form-error photo-error" role="alert">{photoError}</p>}
+            </div>
             <div className="field-grid">
-              <div className="form-field"><Label htmlFor="asset-id">Asset ID</Label><Input id="asset-id" autoFocus={workflow.type === 'add'} readOnly={workflow.type === 'edit'} value={draft.id} placeholder="V313-011" onChange={(event) => updateDraft('id', event.target.value)} disabled={busy} required /></div>
+              <div className="form-field"><Label htmlFor="asset-id">Asset ID</Label><Input id="asset-id" autoFocus={workflow.type === 'add'} readOnly={workflow.type === 'edit'} value={draft.id} placeholder={`${draft.room}-011`} onChange={(event) => updateDraft('id', event.target.value)} disabled={busy} required /></div>
               <div className="form-field"><Label htmlFor="asset-serial">Serial number</Label><Input id="asset-serial" value={draft.serial} placeholder="Manufacturer serial" onChange={(event) => updateDraft('serial', event.target.value)} disabled={busy} required /></div>
             </div>
             <div className="form-field"><Label htmlFor="asset-name">Equipment name</Label><Input id="asset-name" value={draft.name} placeholder="Digital Storage Oscilloscope" onChange={(event) => updateDraft('name', event.target.value)} disabled={busy} required /></div>
+            <div className="form-field"><Label htmlFor="asset-room">Laboratory room</Label><select id="asset-room" className="native-select" value={draft.room} onChange={(event) => updateDraft('room', event.target.value as LaboratoryRoom)} disabled={busy} required>{LABORATORIES.map((room) => <option key={room} value={room}>CpE Laboratory {room}</option>)}</select></div>
             <div className="field-grid">
               <div className="form-field"><Label htmlFor="asset-manufacturer">Manufacturer</Label><Input id="asset-manufacturer" value={draft.manufacturer} placeholder="e.g. Rigol" onChange={(event) => updateDraft('manufacturer', event.target.value)} disabled={busy} required /></div>
               <div className="form-field"><Label htmlFor="asset-model">Model</Label><Input id="asset-model" value={draft.model} placeholder="e.g. DS1054Z" onChange={(event) => updateDraft('model', event.target.value)} disabled={busy} required /></div>
@@ -250,7 +302,9 @@ function WorkflowDialog({ workflow, onClose, role, assets, history, onSuccess }:
           </form>}
 
           {workflow.type === 'details' && asset && <>
+            <AssetPhoto asset={asset} className="detail-photo" />
             <dl className="detail-grid">
+              <div><dt>Laboratory room</dt><dd>{asset.room}</dd></div>
               <div><dt>Manufacturer / model</dt><dd>{asset.manufacturer} · {asset.model}</dd></div>
               <div><dt>Serial number</dt><dd>{asset.serial}</dd></div>
               <div><dt>Date purchased</dt><dd>{formatDate(asset.purchasedOn)}</dd></div>

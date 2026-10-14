@@ -1,13 +1,29 @@
-import { ASSET_STATUSES, CATEGORIES, CONDITIONS, buildReportRows, inclusiveDateRange, lifecycleFlags, localDateISO, parseLocalDate, publicUsage, type Asset, type Category, type Condition, type Role, type TechnicianUsage, type Usage } from './domain'
+import { ASSET_STATUSES, CATEGORIES, CONDITIONS, LABORATORIES, MAX_ASSET_PHOTO_DATA_URL_LENGTH, buildReportRows, inclusiveDateRange, lifecycleFlags, localDateISO, parseLocalDate, publicUsage, type Asset, type Category, type Condition, type LaboratoryRoom, type Role, type TechnicianUsage, type Usage } from './domain'
 import { createSeed, type DemoState } from './seed'
 
 const PUBLIC_STORAGE_KEY = 'v313-demo-state-v1'
 const PRIVATE_STORAGE_KEY = 'v313-demo-borrowers-v1'
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T
 
+function validatePhoto(value: string | undefined): string | undefined {
+  if (value === undefined || value === '') return undefined
+  if (typeof value !== 'string' || value.length > MAX_ASSET_PHOTO_DATA_URL_LENGTH) throw new Error('Equipment photo is too large. Choose a smaller image.')
+  const match = /^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/]+={0,2})$/.exec(value)
+  if (!match || match[2].length % 4 !== 0) throw new Error('Equipment photo must be a JPEG, PNG or WebP image upload.')
+  let bytes: string
+  try { bytes = atob(match[2]) } catch { throw new Error('Equipment photo contains invalid image data.') }
+  const startsWith = (signature: number[]) => signature.every((byte, index) => bytes.charCodeAt(index) === byte)
+  const valid = match[1] === 'jpeg' ? startsWith([0xff, 0xd8, 0xff])
+    : match[1] === 'png' ? startsWith([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+      : bytes.startsWith('RIFF') && bytes.slice(8, 12) === 'WEBP'
+  if (!valid) throw new Error('Equipment photo does not match its image format.')
+  return value
+}
+
 /** A demo API boundary. Production authorization belongs to Node + Supabase RLS. */
 export class MockService {
   private state: DemoState
+  private committedState: DemoState
   constructor(private persist = false, private clock: () => Date = () => new Date()) {
     this.state = createSeed(clock())
     if (persist && typeof sessionStorage !== 'undefined') {
@@ -17,19 +33,48 @@ export class MockService {
         if (stored && links) {
           const parsed = JSON.parse(stored) as Pick<DemoState, 'assets' | 'history'>
           const borrowers = JSON.parse(links) as DemoState['borrowers']
-          if (Array.isArray(parsed.assets) && Array.isArray(parsed.history) && Array.isArray(borrowers)) this.state = { ...parsed, borrowers }
+          if (Array.isArray(parsed.assets) && Array.isArray(parsed.history) && Array.isArray(borrowers)) {
+            const assets = parsed.assets.map((asset) => {
+              const migrated = { ...asset, room: LABORATORIES.includes(asset.room) ? asset.room : 'V313' as const }
+              try { migrated.photoDataUrl = validatePhoto(asset.photoDataUrl) } catch { delete migrated.photoDataUrl }
+              return migrated
+            })
+            this.state = { assets, history: parsed.history, borrowers }
+          }
         }
       } catch { /* Storage can be unavailable. Demo remains functional in memory. */ }
     }
+    this.committedState = clone(this.state)
   }
 
   private store() {
-    if (!this.persist || typeof sessionStorage === 'undefined') return
+    if (!this.persist || typeof sessionStorage === 'undefined') {
+      this.committedState = clone(this.state)
+      return
+    }
+    let previousPublic: string | null = null
+    let previousPrivate: string | null = null
+    let capturedPrevious = false
     try {
+      previousPublic = sessionStorage.getItem(PUBLIC_STORAGE_KEY)
+      previousPrivate = sessionStorage.getItem(PRIVATE_STORAGE_KEY)
+      capturedPrevious = true
       // Identities are never persisted in the public data object or localStorage.
       sessionStorage.setItem(PUBLIC_STORAGE_KEY, JSON.stringify({ assets: this.state.assets, history: this.state.history }))
       sessionStorage.setItem(PRIVATE_STORAGE_KEY, JSON.stringify(this.state.borrowers))
-    } catch { /* Browser storage quota does not block demo transactions. */ }
+      this.committedState = clone(this.state)
+    } catch {
+      this.state = clone(this.committedState)
+      if (capturedPrevious) {
+        try {
+          if (previousPublic === null) sessionStorage.removeItem(PUBLIC_STORAGE_KEY)
+          else sessionStorage.setItem(PUBLIC_STORAGE_KEY, previousPublic)
+          if (previousPrivate === null) sessionStorage.removeItem(PRIVATE_STORAGE_KEY)
+          else sessionStorage.setItem(PRIVATE_STORAGE_KEY, previousPrivate)
+        } catch { /* The in-memory transaction remains rolled back if browser storage is unavailable. */ }
+      }
+      throw new Error('Changes were not saved because browser storage is full or unavailable. Remove a photo or choose a smaller image, then try again.')
+    }
   }
 
   private authorize(role: Role, allowed: Role[]) {
@@ -91,6 +136,10 @@ export class MockService {
       asset[key] = asset[key].trim()
       if (!asset[key]) throw new Error(`${key === 'id' ? 'Asset ID' : key} is required.`)
     }
+    if (!LABORATORIES.includes(asset.room)) throw new Error('Choose a valid laboratory room: V313 or V302A.')
+    const photo = validatePhoto(asset.photoDataUrl)
+    if (photo) asset.photoDataUrl = photo
+    else delete asset.photoDataUrl
     if (!ASSET_STATUSES.includes(asset.status) || !CONDITIONS.includes(asset.condition)) throw new Error('Choose a valid status and condition.')
     const today = localDateISO(this.clock())
     parseLocalDate(asset.purchasedOn)
@@ -109,7 +158,10 @@ export class MockService {
       if (!asset.transitStart || !asset.estimatedReturn) throw new Error('Transit start and estimated return dates are required.')
       inclusiveDateRange(asset.transitStart, asset.estimatedReturn)
     }
-    if (existing) Object.assign(existing, asset)
+    if (existing) {
+      Object.assign(existing, asset)
+      if (!photo) delete existing.photoDataUrl
+    }
     else this.state.assets.push(asset)
     this.store()
   }
@@ -146,15 +198,16 @@ export class MockService {
     if (calibrationDate > localDateISO(this.clock()) || (asset.transitStart && calibrationDate < asset.transitStart)) throw new Error('Calibration date must be between transit start and today.')
     asset.status = 'Available'
     asset.lastCalibratedOn = calibrationDate
-    asset.remarks = `Calibration completed ${calibrationDate}. Returned to V313.`
+    asset.remarks = `Calibration completed ${calibrationDate}. Returned to ${asset.room}.`
     delete asset.transitStart
     delete asset.estimatedReturn
     this.store()
   }
 
-  async reports(role: Role, from: string, to: string) {
+  async reports(role: Role, from: string, to: string, room?: LaboratoryRoom) {
     this.authorize(role, ['technician', 'auditor'])
-    return buildReportRows(this.state.assets, this.state.history, from, to)
+    if (room !== undefined && !LABORATORIES.includes(room)) throw new Error('Choose a valid laboratory room.')
+    return buildReportRows(this.state.assets.filter((asset) => !room || asset.room === room), this.state.history, from, to)
   }
   async reset(): Promise<void> {
     this.state = createSeed(this.clock())

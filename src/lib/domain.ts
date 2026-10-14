@@ -2,6 +2,9 @@ export type Role = 'student' | 'technician' | 'auditor'
 export type Category = 'Instructional' | 'Thesis/Research' | 'Others'
 export type AssetStatus = 'Available' | 'In Use' | 'In Transit / Out for Calibration'
 export type Condition = 'Serviceable / Good' | 'Minor Wear' | 'Needs Repair'
+export const LABORATORIES = ['V313', 'V302A'] as const
+export type LaboratoryRoom = (typeof LABORATORIES)[number]
+export const MAX_ASSET_PHOTO_DATA_URL_LENGTH = 500_000
 
 export interface Asset {
   id: string
@@ -9,6 +12,8 @@ export interface Asset {
   model: string
   manufacturer: string
   serial: string
+  room: LaboratoryRoom
+  photoDataUrl?: string
   purchasedOn: string
   lastCalibratedOn: string
   status: AssetStatus
