@@ -1,12 +1,24 @@
-import { describe, expect, it } from 'vitest'
-import { REPORT_COLUMNS, buildReportRows, categoryTotals, inclusiveDateRange, lifecycleFlags, localDateISO, parseLocalDate, reportToCsv, type Asset, type Usage } from './domain'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { MAX_ASSET_PHOTO_DATA_URL_LENGTH, REPORT_COLUMNS, buildReportRows, categoryTotals, inclusiveDateRange, lifecycleFlags, localDateISO, parseLocalDate, reportToCsv, type Asset, type LaboratoryRoom, type Usage } from './domain'
 import { MockService } from './mock-service'
 import { createSeed } from './seed'
 
 const now = new Date(2026, 9, 14, 12)
 const asset: Asset = {
-  id: 'TEST-001', name: 'Oscilloscope', model: 'DS1054Z', manufacturer: 'Rigol', serial: 'SERIAL-001', purchasedOn: '2021-10-14', lastCalibratedOn: '2023-10-14', status: 'Available', condition: 'Serviceable / Good', remarks: 'Calibration review due.',
+  id: 'TEST-001', name: 'Oscilloscope', model: 'DS1054Z', manufacturer: 'Rigol', serial: 'SERIAL-001', room: 'V313', purchasedOn: '2021-10-14', lastCalibratedOn: '2023-10-14', status: 'Available', condition: 'Serviceable / Good', remarks: 'Calibration review due.',
 }
+
+afterEach(() => vi.unstubAllGlobals())
+
+function memoryStorage() {
+  const values = new Map<string, string>()
+  return {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => { values.set(key, value) },
+    removeItem: (key: string) => { values.delete(key) },
+  }
+}
+const tinyPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6nMAAAAAASUVORK5CYII='
 
 describe('calendar rules and utilization reports', () => {
   it('raises lifecycle alerts on the exact local anniversary, not a day before', () => {
@@ -103,6 +115,7 @@ describe('mock API role boundaries and state transitions', () => {
   it('requires return dates, manages calibration transitions, and rejects invalid date order', async () => {
     const service = new MockService(false, () => now)
     const flagged = (await service.listAssets('technician')).find((entry) => entry.status === 'Available' && lifecycleFlags(entry, now).calibrationDue)!
+    await service.saveAsset('technician', { ...flagged, room: 'V302A' })
     await expect(service.sendForCalibration('technician', { assetId: flagged.id, transitStart: '2026-10-14', estimatedReturn: '' })).rejects.toThrow()
     await expect(service.sendForCalibration('technician', { assetId: flagged.id, transitStart: '2026-10-14', estimatedReturn: '2026-10-13' })).rejects.toThrow()
     await service.sendForCalibration('technician', { assetId: flagged.id, transitStart: '2026-10-14', estimatedReturn: '2026-10-21' })
@@ -110,6 +123,7 @@ describe('mock API role boundaries and state transitions', () => {
     await service.completeCalibration('technician', flagged.id, '2026-10-14')
     const returned = (await service.listAssets('student')).find((entry) => entry.id === flagged.id)!
     expect(returned).toMatchObject({ status: 'Available', lastCalibratedOn: '2026-10-14' })
+    expect(returned.remarks).toBe('Calibration completed 2026-10-14. Returned to V302A.')
     expect(returned.estimatedReturn).toBeUndefined()
     expect(lifecycleFlags(returned, now).calibrationDue).toBe(false)
   })
@@ -122,5 +136,77 @@ describe('mock API role boundaries and state transitions', () => {
     expect(new Set(seed.assets.map((entry) => entry.status)).size).toBe(3)
     expect(seed.assets.some((entry) => lifecycleFlags(entry, now).calibrationDue)).toBe(true)
     expect(seed.assets.some((entry) => lifecycleFlags(entry, now).replacementRecommended)).toBe(true)
+    expect(seed.assets.filter((entry) => entry.room === 'V313')).toHaveLength(8)
+    expect(seed.assets.filter((entry) => entry.room === 'V302A').map((entry) => entry.id)).toEqual(['V313-PSU-007', 'V313-LGA-010'])
+    expect(seed.assets.every((entry) => !entry.photoDataUrl)).toBe(true)
+  })
+
+  it('persists room changes and filters reports without adding a sixth column', async () => {
+    const storage = memoryStorage()
+    vi.stubGlobal('sessionStorage', storage)
+    const service = new MockService(true, () => now)
+    const original = (await service.listAssets('technician'))[0]
+    await service.saveAsset('technician', { ...original, room: 'V302A' })
+    const reloaded = new MockService(true, () => now)
+    expect((await reloaded.listAssets('student')).find((entry) => entry.id === original.id)?.room).toBe('V302A')
+    const report = await reloaded.reports('auditor', '2026-01-01', '2026-12-31', 'V302A')
+    expect(report).toHaveLength(3)
+    expect(report.every((row) => Object.keys(row).join(',') === REPORT_COLUMNS.join(','))).toBe(true)
+    expect(report.some((row) => row.Unit.includes(original.id))).toBe(true)
+    await expect(service.saveAsset('technician', { ...original, room: 'V999' as LaboratoryRoom })).rejects.toThrow('laboratory room')
+  })
+
+  it('migrates existing session assets with no room to V313', async () => {
+    const seed = createSeed(now)
+    const storage = memoryStorage()
+    const legacyAssets = seed.assets.map((entry) => {
+      const legacy: Partial<Asset> = { ...entry }
+      delete legacy.room
+      return legacy
+    })
+    storage.setItem('v313-demo-state-v1', JSON.stringify({ assets: legacyAssets, history: seed.history }))
+    storage.setItem('v313-demo-borrowers-v1', JSON.stringify(seed.borrowers))
+    vi.stubGlobal('sessionStorage', storage)
+    const migrated = await new MockService(true, () => now).listAssets('student')
+    expect(migrated).toHaveLength(10)
+    expect(migrated.every((entry) => entry.room === 'V313')).toBe(true)
+  })
+
+  it('saves and clears an uploaded photo and rejects URLs, invalid image data and oversize photos', async () => {
+    const service = new MockService(false, () => now)
+    const original = (await service.listAssets('technician'))[0]
+    await service.saveAsset('technician', { ...original, photoDataUrl: tinyPng })
+    const saved = (await service.listAssets('student')).find((entry) => entry.id === original.id)!
+    expect(saved.photoDataUrl).toBe(tinyPng)
+    for (const photoDataUrl of ['https://example.com/photo.png', 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=', 'data:image/jpeg;base64,aW52YWxpZA==', `data:image/jpeg;base64,${'A'.repeat(MAX_ASSET_PHOTO_DATA_URL_LENGTH)}`]) {
+      await expect(service.saveAsset('technician', { ...saved, photoDataUrl })).rejects.toThrow('photo')
+      expect((await service.listAssets('student')).find((entry) => entry.id === original.id)?.photoDataUrl).toBe(tinyPng)
+    }
+    await service.saveAsset('technician', { ...saved, photoDataUrl: undefined })
+    expect((await service.listAssets('student')).find((entry) => entry.id === original.id)).not.toHaveProperty('photoDataUrl')
+  })
+
+  it('rolls back state and both storage records when a photo save exceeds available storage', async () => {
+    const storage = memoryStorage()
+    vi.stubGlobal('sessionStorage', storage)
+    const service = new MockService(true, () => now)
+    await service.reset()
+    const original = (await service.listAssets('technician'))[0]
+    const originalPublic = storage.getItem('v313-demo-state-v1')
+    const originalPrivate = storage.getItem('v313-demo-borrowers-v1')
+    const save = storage.setItem
+    let failNextPrivateWrite = true
+    storage.setItem = (key, value) => {
+      if (key === 'v313-demo-borrowers-v1' && failNextPrivateWrite) {
+        failNextPrivateWrite = false
+        throw new DOMException('Quota exceeded', 'QuotaExceededError')
+      }
+      save(key, value)
+    }
+    await expect(service.saveAsset('technician', { ...original, room: 'V302A', photoDataUrl: tinyPng })).rejects.toThrow('Changes were not saved')
+    expect((await service.listAssets('technician'))[0]).toEqual(original)
+    expect(storage.getItem('v313-demo-state-v1')).toBe(originalPublic)
+    expect(storage.getItem('v313-demo-borrowers-v1')).toBe(originalPrivate)
+    expect(originalPublic).not.toContain('borrowerId')
   })
 })
