@@ -1,6 +1,6 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import type { IncomingMessage } from 'node:http'
-import { ApiError } from './http'
+import { ApiError } from './http.js'
 export function database(token?: string): SupabaseClient {
   const url = process.env.SUPABASE_URL, key = process.env.SUPABASE_PUBLISHABLE_KEY
   if (!url || !key) throw new ApiError(503, 'The laboratory connection has not been configured yet.')
