@@ -1,0 +1,180 @@
+import { createClient, type SupabaseClient } from '@supabase/supabase-js'
+import type { Asset, Category, Condition, LaboratoryRoom, ReportRow, Role, TechnicianUsage, Usage } from './domain'
+
+export type LabSession = { unlocked: boolean; expiresAt?: string }
+type AccessErrorCode = 'TERMINAL_LOCKED' | 'TECHNICIAN_REQUIRED'
+export class ServiceError extends Error {
+  constructor(message: string, public readonly status: number, public readonly code?: string) { super(message); this.name = 'ServiceError' }
+}
+
+let authClient: SupabaseClient | undefined
+let accessToken: string | null = null
+let authGeneration = 0
+let signOutPending: Promise<unknown> = Promise.resolve()
+let closePending = false
+const CLOSE_PENDING_KEY = 'lms-terminal-close-pending'
+const accessListeners = new Set<(code: AccessErrorCode) => void>()
+
+export function isLabSessionClosePending() {
+  try { return closePending || sessionStorage.getItem(CLOSE_PENDING_KEY) === '1' }
+  catch { return closePending }
+}
+function setClosePending(value: boolean) {
+  closePending = value
+  try { if (value) sessionStorage.setItem(CLOSE_PENDING_KEY, '1'); else sessionStorage.removeItem(CLOSE_PENDING_KEY) }
+  catch { /* The current tab still remains locked when browser storage is unavailable. */ }
+}
+function checkGeneration(generation: number) {
+  if (generation !== authGeneration) throw new ServiceError('This request belongs to an earlier sign-in.', 409, 'STALE_SESSION')
+}
+
+function supabaseAuth() {
+  if (authClient) return authClient
+  const url = import.meta.env.VITE_SUPABASE_URL
+  const key = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY
+  if (!url || !key) throw new Error('Technician sign-in is not configured. Ask the project administrator to complete the connection.')
+  authClient = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } })
+  return authClient
+}
+
+async function responseError(response: Response, generation: number): Promise<never> {
+  const body = await response.json().catch(() => ({})) as { error?: string; code?: string }
+  checkGeneration(generation)
+  const message = (body.error || `The laboratory service returned an error (${response.status}).`).replace(/borrower id/gi, 'Student ID')
+  if ([401, 403].includes(response.status) && (body.code === 'TERMINAL_LOCKED' || body.code === 'TECHNICIAN_REQUIRED')) {
+    accessToken = null
+    for (const listener of accessListeners) listener(body.code)
+  }
+  throw new ServiceError(message, response.status, body.code)
+}
+
+async function request(path: string, init: RequestInit = {}, token: string | null = accessToken) {
+  const generation = authGeneration
+  const headers = new Headers(init.headers)
+  if (init.body) headers.set('Content-Type', 'application/json')
+  if (token) headers.set('Authorization', `Bearer ${token}`)
+  const response = await fetch(`/api${path}`, { ...init, headers, credentials: 'same-origin', cache: 'no-store' })
+  checkGeneration(generation)
+  if (!response.ok) return responseError(response, generation)
+  return response
+}
+
+async function json<T>(path: string, init: RequestInit = {}, token: string | null = accessToken): Promise<T> {
+  const generation = authGeneration
+  const response = await request(path, init, token)
+  if (response.status === 204) return undefined as T
+  const body = await response.json() as T
+  checkGeneration(generation)
+  return body
+}
+
+export function hasTechnicianAccess() { return Boolean(accessToken) }
+export function onAccessError(listener: (code: AccessErrorCode) => void) {
+  accessListeners.add(listener)
+  return () => { accessListeners.delete(listener) }
+}
+
+export async function getLabSession(): Promise<LabSession> {
+  if (isLabSessionClosePending()) return { unlocked: false }
+  return json<LabSession>('/session', {}, null)
+}
+
+export function leaveTechnicianMode(): Promise<void> {
+  accessToken = null
+  authGeneration += 1
+  const client = authClient
+  if (!client) return Promise.resolve()
+  signOutPending = signOutPending.catch(() => undefined).then(() => client.auth.signOut({ scope: 'local' })).catch(() => undefined)
+  return signOutPending.then(() => undefined)
+}
+
+export async function signInTechnician(username: string, password: string): Promise<LabSession> {
+  await signOutPending
+  const generation = ++authGeneration
+  const email = username.trim().toLowerCase() === 'technician' ? 'technician@lms.invalid' : username.trim()
+  if (!email || !password) throw new Error('Enter your technician username and password.')
+  const client = supabaseAuth()
+  const { data, error } = await client.auth.signInWithPassword({ email, password })
+  if (error || !data.session?.access_token) throw new Error('Unable to sign in. Check your technician username and password.')
+  if (generation !== authGeneration) throw new Error('Sign-in was cancelled. Please try again.')
+  const token = data.session.access_token
+  try {
+    const session = await json<LabSession>('/session', { method: 'POST' }, token)
+    if (!session.unlocked) throw new Error('The laboratory browser could not be unlocked. Please try again.')
+    if (generation !== authGeneration) throw new Error('Sign-in was cancelled. Please try again.')
+    accessToken = token
+    // POST /session has confirmed revocation of the prior terminal before reopening it.
+    setClosePending(false)
+    return session
+  } catch (cause) {
+    if (generation === authGeneration) await leaveTechnicianMode()
+    throw cause
+  }
+}
+
+export async function closeLabSession(): Promise<void> {
+  setClosePending(true)
+  const signOut = leaveTechnicianMode()
+  await request('/session', { method: 'DELETE' }, null)
+  setClosePending(false)
+  await signOut
+}
+
+function roleToken(role: Role) { return role === 'student' ? null : accessToken }
+function allow(role: Role, roles: Role[]) {
+  if (!roles.includes(role)) throw new Error('This action is not available in the selected view.')
+}
+function reportPath(from: string, to: string, room?: LaboratoryRoom, format?: 'csv' | 'pdf') {
+  const params = new URLSearchParams({ from, to })
+  if (room) params.set('room', room)
+  if (format) params.set('format', format)
+  return `/reports?${params}`
+}
+
+export const service = {
+  listAssets(role: Role): Promise<Asset[]> { return json('/assets', {}, roleToken(role)) },
+  listHistory(role: Role, assetId?: string): Promise<(Usage | TechnicianUsage)[]> {
+    const query = new URLSearchParams()
+    if (assetId) query.set('assetId', assetId)
+    if (role === 'technician') query.set('private', '1')
+    const params = query.size ? `?${query}` : ''
+    // Auditor previews use the public history endpoint: no identity linkage is returned.
+    return json(`/history${params}`, {}, role === 'technician' ? accessToken : null)
+  },
+  async checkout(role: Role, input: { assetId: string; borrowerId: string; category: Category }): Promise<void> {
+    allow(role, ['student', 'technician'])
+    await json('/checkout', { method: 'POST', body: JSON.stringify({ assetId: input.assetId, studentId: input.borrowerId, category: input.category }) }, roleToken(role))
+  },
+  async returnAsset(role: Role, input: { assetId: string; hours: number; condition: Condition; remarks: string }): Promise<void> {
+    allow(role, ['student', 'technician'])
+    await json('/return', { method: 'POST', body: JSON.stringify(input) }, roleToken(role))
+  },
+  async saveAsset(role: Role, input: Asset): Promise<void> {
+    allow(role, ['technician'])
+    await json('/assets', { method: 'POST', body: JSON.stringify({ asset: input }) })
+  },
+  async deleteAsset(role: Role, id: string): Promise<void> {
+    allow(role, ['technician'])
+    await request(`/assets?${new URLSearchParams({ assetId: id })}`, { method: 'DELETE' })
+  },
+  async sendForCalibration(role: Role, input: { assetId: string; transitStart: string; estimatedReturn: string }): Promise<void> {
+    allow(role, ['technician'])
+    await json('/calibration/send', { method: 'POST', body: JSON.stringify(input) })
+  },
+  async completeCalibration(role: Role, assetId: string, calibrationDate: string): Promise<void> {
+    allow(role, ['technician'])
+    await json('/calibration/complete', { method: 'POST', body: JSON.stringify({ assetId, calibrationDate }) })
+  },
+  reports(role: Role, from: string, to: string, room?: LaboratoryRoom): Promise<ReportRow[]> {
+    allow(role, ['technician', 'auditor'])
+    return json(reportPath(from, to, room))
+  },
+  async exportReport(role: Role, from: string, to: string, room: LaboratoryRoom, format: 'csv' | 'pdf'): Promise<Blob> {
+    allow(role, ['technician', 'auditor'])
+    const generation = authGeneration
+    const response = await request(reportPath(from, to, room, format))
+    const blob = await response.blob()
+    checkGeneration(generation)
+    return blob
+  },
+}

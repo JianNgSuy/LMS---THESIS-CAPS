@@ -1,61 +1,95 @@
 # AMS---THESIS-CAPS
 
-Laboratory Management System for De La Salle University computer engineering laboratories. The current demo includes V313 and the V302A storage room, with one selected room shown at a time.
+Laboratory Management System for De La Salle University's Computer Engineering laboratories: **V313** and **V302A storage**. The application manages serialized laboratory equipment, borrowing, utilization, calibration, and accreditation reports. It is a software-only implementation.
 
-## Delivered frontend
+## Application and architecture
 
-React + TypeScript, Tailwind CSS, Lucide React and shadcn/ui (Radix) components, built with Vite. This is the frontend demo explicitly selected for this task. It contains 10 synthetic serialized instruments and supports:
+**React + TypeScript → Node API on Vercel → Supabase PostgreSQL.** The frontend uses Vite, Tailwind CSS, Lucide React, and shadcn/ui. Technicians authenticate through Supabase Auth. The Node API verifies technician identity and laboratory terminal access, then calls database functions with the caller's permissions. Database role checks, RLS, constrained RPC functions, and atomic transactions enforce access and workflow rules.
 
-- Student/Researcher, Technician/Admin and read-only Auditor views.
-- Search, filters, responsive inventory cards/tables, and technician asset CRUD.
-- Room selection scopes inventory, counts, maintenance, urgent items and five-column utilization reports. Technicians assign an equipment room in Add/Edit details.
-- Blank equipment photo frames, with technician upload/change/remove actions in Add/Edit details. Portrait and landscape images keep their proportions and fill the frame with a centered crop.
-- An always-visible corner panel for overdue calibration returns, repair needs and calibration-due equipment awaiting servicing. It scrolls, collapses to its header, and follows the selected room. Borrowing deadlines are outside this change.
-- Three-action checkout: select Quick checkout, enter Borrower ID in the autofocused field, then choose a category button which confirms checkout. Enter submits Instructional use. No extra submit click is required.
-- Returns with categorized hours, condition and remarks, and retained history.
-- Calendar-based three-year calibration/five-year replacement flags, calibration transit dates, expected-return countdown and completed calibration.
-- Date-range and sample academic-term reports with exactly Unit, Date Purchased, Hours Utilized, Remarks, Condition; real CSV download and print/Save as PDF.
+The implementation is grounded in the group's SRS and architecture decisions, with the approved V302A room, equipment photos, and urgency panel revisions. The current visual layout remains provisional until the team's wireframe is supplied.
+
+The connected application supports:
+
+- Responsive equipment cards/tables, search, filters, and technician equipment management.
+- One selected room at a time, scoping inventory, counts, maintenance, urgent items, and reports. Technicians assign the room in Add/Edit details.
+- Blank photo frames and technician upload/change/remove actions. Photos preserve their proportions during normalization and fill the frame with a centered cover fit.
+- A collapsible corner panel for overdue calibration returns, repair needs, and calibration-due equipment awaiting servicing. Borrowing deadlines are outside the current scope.
+- Three-action checkout: select Quick checkout, enter **Student ID** in the autofocused field, and select a usage category to confirm. Enter confirms Instructional use.
+- Returns with categorized hours, physical condition, remarks, and permanent usage history.
+- Calendar-based three-year calibration/five-year replacement flags, calibration transit dates, expected-return countdowns, and calibration completion.
+- SQL-aggregated utilization reports with exactly **Unit**, **Date Purchased**, **Hours Utilized**, **Remarks**, and **Condition**. Node generates CSV with `csv-stringify` and PDF with `pdfmake`.
+
+Operational records and equipment photos persist in Supabase and are shared across connected browsers. The optional development seed contains **10 synthetic serialized instruments**, 30 returned usage records, and two active checkouts. Equipment begins without photos. The application has no reset control for the shared database.
+
+## Technician and student access
+
+A technician must sign in before the browser can access equipment or accept student transactions. The temporary authorized test account is:
+
+| Username | Password | Supabase Auth alias |
+| --- | --- | --- |
+| `technician` | `technician` | `technician@lms.invalid` |
+
+Supabase verifies the password; frontend code does not compare it against a hardcoded credential. The Auth account must also have the separately provisioned database technician role. The equipment seed does not create accounts.
+
+Signing in opens an **eight-hour laboratory terminal** through an HttpOnly, SameSite=Strict browser-session cookie, with Secure enabled on HTTPS. Students have no account. Switching to Student mode clears the memory-only technician JWT, private history, dialogs, and report state. Returning to Technician or Auditor prompts for credentials. Auditor is a read-only compliance preview under technician authentication, with identity-free history.
+
+Reloading an unlocked browser opens Student mode because technician tokens are not persisted. **Close lab session** revokes terminal access and locks every view. A failed closure keeps the tab locked and provides a retry action. Browser closure alone is not a guaranteed logout because browsers can restore session cookies.
+
+Student IDs are stored separately from public utilization records and are visible only in technician history. Student/auditor responses and reports exclude identity linkage. Students leave their physical student ID with the technician while borrowing; no additional physical-ID tracking or approval workflow is implemented.
 
 ## Run locally
 
-Use Node.js 24 and pnpm 11 or later. The lockfile pins installed versions.
+Use **Node.js 24** and the pnpm version recorded in [package.json](package.json). Install the locked dependencies, copy the configuration template, and fill in the intended Supabase project values:
 
-```sh
+```powershell
 pnpm install --frozen-lockfile
+Copy-Item .env.example .env.local
+```
+
+The four variables in [.env.example](.env.example) are:
+
+```dotenv
+VITE_SUPABASE_URL=
+VITE_SUPABASE_PUBLISHABLE_KEY=
+SUPABASE_URL=
+SUPABASE_PUBLISHABLE_KEY=
+```
+
+Use the same project URL and publishable key for the browser and Node pairs. Normal application operation requires no admin or service-role secret. Never place an admin secret in a `VITE_` variable. Local environment files are ignored by Git.
+
+Apply the reviewed database migration and provision the technician account/role using the [database deployment notes](supabase/README.md). Use the optional seed only for an empty development inventory. Then run:
+
+```powershell
 pnpm dev
 pnpm test
 pnpm build
-pnpm preview
 ```
 
-Open the Local URL printed by Vite. Browser state persists for the current tab session. Reset demo data restores all ten fixtures. No credentials or environment variables are needed for this demo.
+Open the Local URL printed by Vite. **`pnpm dev` serves both the frontend and the same-origin `/api/` handler** through the development API plugin. `pnpm preview` previews static build output and does not provide the Node API by itself.
 
-## Architecture boundary
+## Data behavior and verification
 
-Grounded in the supplied `CPECAPS_SRS_Group4.docx` and `Architecture_Decisions_Group4.md` dated October 13, 2026. The user's explicit frontend-demo choice overrides implementing ADR backend services during this task. `src/lib/mock-service.ts` is the replaceable asynchronous data interface. UI components request data through it; there is no direct Supabase database or Realtime connection.
+Deleting an available asset soft-deletes its inventory entry. Permanent usage history remains, and the asset ID and serial stay reserved. Historical reports include removed equipment when it has returned usage within the selected period. Equipment photos live separately in an RLS-protected SQL table; catalog responses contain server-gated photo URLs. Uploads are normalized to compact JPEGs and remain in the database after reload or use from another connected device.
 
-The subsequent user-approved UI revision expands room labels to V313/V302A, adds optional equipment photos and the urgent panel, and keeps this layout provisional until the user's wireframe arrives. These controls are isolated in reusable components so a later layout can retain their behavior.
+Reports use inclusive return-date boundaries in **Asia/Manila**. Academic-term presets use a labeled reference calendar; use Custom date range for official institutional dates. Lifecycle checks use calendar-year anniversaries, including February 29 → February 28 in non-leap years.
 
-For the later production backend, preserve React -> Node API on Vercel -> Supabase PostgreSQL. React signs in through Supabase Auth, Node verifies JWT and role, user-scoped queries retain RLS, and service-role secrets stay server-side. The five-column report aggregation and CSV/pdfmake generation belong to that Node API. The frontend print flow is the requested mock-mode alternative, not an implementation of AD-6 server-generated PDF.
+Current backend verification status:
 
-## Privacy and limitations
+- TypeScript compilation and production build pass.
+- **87 automated tests pass**, covering domain workflows, privacy, photo handling, session guards, endpoint contracts, report generation, and urgency behavior.
+- Transactional database integration SQL passes, including permissions, terminal capabilities, Student ID separation, workflows, reports, photos, and revoked technician sessions.
+- Live browser verification passes for technician sign-in, student checkout/return, private-history separation, technician reauthentication, and a real PDF download. Live HTTP checks pass for persisted records/photos/calibration, report totals, revoked JWTs, terminal closure, and 50 simultaneous requests for one asset (one checkout accepted, 49 rejected as conflicts). CSV/PDF responses in that local connected run took 586/935 ms; these are observations, not a production guarantee.
 
-The role switcher is a demonstration control, not authentication. Only synthetic Borrower IDs should be entered. Public/student/auditor usage responses are projected through an explicit allowlist with no borrowerId field. Identities are separate from public records, and role changes immediately clear private view state. No identities are placed in utilization exports.
+These checks do not certify human task time, a 50-user concurrency target, or production uptime. Test those acceptance targets in the intended laboratory environment.
 
-All browser demo data and code can be inspected through developer tools. These frontend checks do not provide real access security. Real authorization, RLS, persistent multi-user storage, backup jobs and 3NF database design require the ADR backend. Cloud availability, 50-concurrent performance, human task time and production 99.9% uptime are not certified by the demo.
+## Vercel deployment and backtracking
 
-Uploaded photos stay in this browser's demo session. Supported raster uploads (JPG, PNG, WebP, GIF, AVIF, BMP; up to 10 MB) are normalized to a small JPEG with metadata removed. HEIC/HEIF/SVG files need conversion. Photos and room edits use the existing mock service; storage failures roll back the change. Existing demo sessions migrate unassigned equipment to V313; Reset demo data restores the new eight-V313/two-V302A fixture distribution.
+The Vercel project is `v313-asset-manager` in the authorized CAPSSIS team. [vercel.json](vercel.json) configures the Vite frontend, the Node handler, same-origin API routing, and the `hnd1` region. Use `pnpm run build`, output directory `dist`, `pnpm install --frozen-lockfile`, and Node.js 24. The four public project-configuration variables above are configured for the Vercel development, preview, and production targets; values are not committed to this repository.
 
-Term presets are a labeled sample calendar (Sep-Dec, Jan-Apr, May-Aug for AY 2026-2027). Use Custom date range for official institutional dates. Hours are included by the inclusive return date. Lifecycle dates use local calendar anniversaries; February 29 anniversaries use February 28 in non-leap years. Deleted asset IDs with retained histories cannot be reused by a different instrument.
+Keep the reviewed Git commit, Vercel deployment, Supabase project, and applied migration together in the deployment record. Revert an application change by restoring an earlier deployment. Database changes are tracked in migrations and should be corrected forward after diagnosis; reverting frontend code does not erase or automatically reverse persisted records. No destructive automatic down migration is provided.
 
-## Verification
+For complete operating instructions and traceable implementation links, see:
 
-- TypeScript production compilation and Vite build.
-- 27 tests covering domain/service workflows and privacy, room migration/report filtering, photo validation/sizing/storage rollback, and urgency prioritization/date boundaries.
-- Browser checks: three-action checkout, technician-only borrower linkage, student return, mandatory calibration dates and completed calibration, auditor five-column CSV download, add/edit/delete/reset. No browser console errors were captured.
-- UI revision browser checks: invalid photo rejection, portrait image normalization and fitted crop, save/reload/remove, per-room inventory/report scope and Add defaults, cross-room duplicate-ID prevention, urgent-item details, actual scrolling, and compact mobile panel.
-- Responsive inspection at desktop, 768-pixel tablet and 390-pixel mobile widths. Chromium-based preview checked; Firefox/Edge-specific runs have not been performed.
-
-## Deploy to Vercel
-
-Select the authorized CAPSSIS team, project `v313-asset-manager`, framework Vite, build `pnpm run build`, output `dist`, install `pnpm install --frozen-lockfile`, Node 24. Publish a preview for review. No backend credentials should be added to this frontend demo.
+- [Backend operations, API map, sessions, and local setup](docs/backend-operations.md).
+- [Database migration, optional seed, integration checks, and rollback guidance](supabase/README.md).
+- [Frontend service boundary](src/lib/service.ts), [Node API handler](api/index.ts), and [database access adapter](server/database.ts).
