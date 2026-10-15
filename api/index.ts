@@ -1,0 +1,105 @@
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import { database, rpc, technician } from '../server/database'
+import { ApiError, checkOrigin, cookieToken, json, photoPayload, readJson, setTerminalCookie, textField } from '../server/http'
+import { reportCsv, reportPdf } from '../server/reports'
+import { CATEGORIES, CONDITIONS, LABORATORIES, inclusiveDateRange, publicUsage, type Usage, type ReportRow } from '../src/lib/domain'
+
+export default async function handler(req: IncomingMessage & { body?: unknown }, res: ServerResponse) {
+  res.setHeader('Cache-Control', 'private, no-store'); res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('Referrer-Policy', 'same-origin')
+  const url = new URL(req.url ?? '/api', `http://${req.headers.host ?? 'localhost'}`)
+  const path = url.searchParams.get('route')?.replace(/^\/+/, '') ?? url.pathname.replace(/^\/api\/?/, '')
+  const method = req.method ?? 'GET', token = cookieToken(req)
+  const student = () => database()
+  const closeTerminal = async () => {
+    if (!token) return
+    try { await rpc(student(), 'lms_close_terminal', { p_terminal_token: token }) }
+    catch (error) { if (!(error instanceof ApiError) || error.code !== 'TERMINAL_LOCKED') throw error }
+  }
+  const requireTerminal = async () => {
+    if (!token) throw new ApiError(401, 'Ask a technician to unlock this laboratory terminal.', 'TERMINAL_LOCKED')
+    await rpc(student(), 'lms_terminal_status', { p_terminal_token: token })
+  }
+  try {
+    if (!['GET', 'POST', 'DELETE'].includes(method)) { res.setHeader('Allow', 'GET, POST, DELETE'); throw new ApiError(405, 'This request method is not supported.') }
+    if (method !== 'GET') checkOrigin(req)
+    if (path === 'session') {
+      if (method === 'GET') {
+        if (!token) return json(res, 200, { unlocked: false })
+        try { return json(res, 200, await rpc(student(), 'lms_terminal_status', { p_terminal_token: token })) }
+        catch (error) { if (!(error instanceof ApiError) || error.code !== 'TERMINAL_LOCKED') throw error; setTerminalCookie(req, res, ''); return json(res, 200, { unlocked: false }) }
+      }
+      if (method === 'POST') {
+        const client = await technician(req)
+        const session = await rpc<{ token: string; expiresAt: string }>(client, 'lms_open_terminal')
+        await closeTerminal()
+        setTerminalCookie(req, res, session.token)
+        return json(res, 200, { unlocked: true, expiresAt: session.expiresAt })
+      }
+      await closeTerminal()
+      setTerminalCookie(req, res, ''); return json(res, 200, { unlocked: false })
+    }
+    if (!token) throw new ApiError(401, 'Ask a technician to unlock this laboratory terminal.', 'TERMINAL_LOCKED')
+    if (path === 'assets' && method === 'GET') return json(res, 200, await rpc(student(), 'lms_assets', { p_terminal_token: token }))
+    if (path === 'history' && method === 'GET') {
+      const id = url.searchParams.get('assetId')
+      if (url.searchParams.get('private') === '1') {
+        await requireTerminal(); return json(res, 200, await rpc(await technician(req), 'lms_technician_history', { p_asset_id: id }))
+      }
+      const history = await rpc<Usage[]>(student(), 'lms_history', { p_terminal_token: token, p_asset_id: id })
+      return json(res, 200, history.map(publicUsage))
+    }
+    if (path.startsWith('photos/') && method === 'GET') {
+      const id = textField(decodeURIComponent(path.slice('photos/'.length)), 'Asset ID', 100)
+      const data = await rpc<string | null>(student(), 'lms_photo', { p_terminal_token: token, p_asset_id: id })
+      if (!data) throw new ApiError(404, 'This equipment does not have a photo.')
+      const match = /^data:image\/(jpeg|png|webp);base64,(.+)$/.exec(data)
+      if (!match) throw new ApiError(500, 'The equipment photo could not be loaded.')
+      res.setHeader('Content-Type', `image/${match[1]}`); return res.end(Buffer.from(match[2], 'base64'))
+    }
+    if (path === 'reports' && method === 'GET') {
+      await requireTerminal()
+      const from = textField(url.searchParams.get('from'), 'Start date', 10), to = textField(url.searchParams.get('to'), 'End date', 10)
+      try { inclusiveDateRange(from, to) } catch { throw new ApiError(400, 'Choose a valid reporting date range.') }
+      const room = url.searchParams.get('room')
+      if (!LABORATORIES.includes(room as typeof LABORATORIES[number])) throw new ApiError(400, 'Choose V313 or V302A.')
+      const format = url.searchParams.get('format')
+      if (format && !['csv', 'pdf'].includes(format)) throw new ApiError(400, 'Choose CSV or PDF export.')
+      const rows = await rpc<ReportRow[]>(await technician(req), 'lms_reports', { p_from: from, p_to: to, p_room: room })
+      if (!format) return json(res, 200, rows)
+      res.setHeader('Content-Disposition', `attachment; filename="LMS_${room}_Utilization_${from}_${to}.${format}"`)
+      res.setHeader('Content-Type', format === 'csv' ? 'text/csv; charset=utf-8' : 'application/pdf')
+      return res.end(format === 'csv' ? reportCsv(rows) : await reportPdf(rows, from, to, room!))
+    }
+    if (path === 'assets' && method === 'DELETE') {
+      await requireTerminal(); await rpc(await technician(req), 'lms_delete_asset', { p_asset_id: textField(url.searchParams.get('assetId'), 'Asset ID', 100) })
+      return json(res, 200, { ok: true })
+    }
+    if (method === 'POST') {
+      const body = await readJson(req)
+      if (path === 'checkout') {
+        if (!CATEGORIES.includes(body.category as typeof CATEGORIES[number])) throw new ApiError(400, 'Choose a valid usage category.')
+        await rpc(student(), 'lms_checkout', { p_terminal_token: token, p_asset_id: textField(body.assetId, 'Asset ID', 100), p_student_id: textField(body.studentId, 'Student ID', 100), p_category: body.category })
+      } else if (path === 'return') {
+        if (typeof body.hours !== 'number' || !Number.isFinite(body.hours) || body.hours <= 0 || body.hours > 1_000_000) throw new ApiError(400, 'Utilized hours must be a positive number up to 1,000,000.')
+        if (!CONDITIONS.includes(body.condition as typeof CONDITIONS[number])) throw new ApiError(400, 'Choose a valid return condition.')
+        await rpc(student(), 'lms_return', { p_terminal_token: token, p_asset_id: textField(body.assetId, 'Asset ID', 100), p_hours: body.hours, p_condition: body.condition, p_remarks: textField(body.remarks, 'Condition remarks') })
+      } else {
+        await requireTerminal(); const client = await technician(req)
+        if (path === 'assets') {
+          if (!body.asset || typeof body.asset !== 'object' || Array.isArray(body.asset)) throw new ApiError(400, 'Equipment details are required.')
+          const asset = body.asset as Record<string, unknown>, photo = photoPayload(asset)
+          await rpc(client, 'lms_save_asset', { p_asset: asset, p_photo_action: photo.action, p_photo_data: photo.data })
+        } else if (path === 'calibration/send') {
+          await rpc(client, 'lms_send_calibration', { p_asset_id: textField(body.assetId, 'Asset ID', 100), p_transit_start: textField(body.transitStart, 'Transit start', 10), p_estimated_return: textField(body.estimatedReturn, 'Estimated return', 10) })
+        } else if (path === 'calibration/complete') {
+          await rpc(client, 'lms_complete_calibration', { p_asset_id: textField(body.assetId, 'Asset ID', 100), p_calibration_date: textField(body.calibrationDate, 'Calibration date', 10) })
+        } else throw new ApiError(404, 'This laboratory action could not be found.')
+      }
+      return json(res, 200, { ok: true })
+    }
+    throw new ApiError(404, 'This laboratory action could not be found.')
+  } catch (error) {
+    if (error instanceof ApiError) return json(res, error.status, { error: error.message, code: error.code })
+    return json(res, 500, { error: 'The laboratory request could not be completed. Please try again.' })
+  }
+}

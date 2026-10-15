@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Activity, ArrowLeftRight, ArrowRight, ArrowUpRight, Boxes, CalendarDays, CheckCircle2, ChevronRight, ClipboardCheck, Clock3, Download, Eye, FileText, FlaskConical, GraduationCap, Grid2X2, LayoutDashboard, List, LockKeyhole, Menu, Plus, Printer, RotateCcw, Search, ShieldCheck, Trash2, Wrench, X, type LucideIcon } from 'lucide-react'
+import { Activity, ArrowLeftRight, ArrowRight, ArrowUpRight, Boxes, CalendarDays, CheckCircle2, ChevronRight, ClipboardCheck, Clock3, Download, Eye, FileText, FlaskConical, GraduationCap, Grid2X2, LayoutDashboard, List, LoaderCircle, LockKeyhole, LogOut, Menu, Plus, RotateCcw, Search, ShieldCheck, Trash2, Wrench, X, type LucideIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -7,8 +7,9 @@ import { AssetPhoto } from '@/components/AssetPhoto'
 import { UrgentPanel } from '@/components/UrgentPanel'
 import { AssetStatusBadge } from '@/components/AssetStatusBadge'
 import { WorkflowDialogs, type Workflow } from '@/components/WorkflowDialogs'
-import { mockService } from '@/lib/mock-service'
-import { LABORATORIES, REPORT_COLUMNS, calendarDaysUntil, lifecycleFlags, localDateISO, parseLocalDate, reportToCsv, type Asset, type LaboratoryRoom, type Role, type Usage, type TechnicianUsage, type ReportRow } from '@/lib/domain'
+import { TechnicianLogin } from '@/components/TechnicianLogin'
+import { closeLabSession, getLabSession, hasTechnicianAccess, isLabSessionClosePending, leaveTechnicianMode, onAccessError, service, signInTechnician } from '@/lib/service'
+import { LABORATORIES, REPORT_COLUMNS, calendarDaysUntil, lifecycleFlags, localDateISO, parseLocalDate, type Asset, type LaboratoryRoom, type Role, type Usage, type TechnicianUsage, type ReportRow } from '@/lib/domain'
 
 type Page = 'dashboard' | 'equipment' | 'borrowing' | 'maintenance' | 'reports'
 type Filter = 'All equipment' | 'Available' | 'In Use' | 'In Transit / Out for Calibration'
@@ -34,8 +35,16 @@ function Stat({ title, value, footer, icon: Icon, accent }: { title: string; val
 }
 
 export default function App() {
-  const [role, setRole] = useState<Role>('technician')
+  const [role, setRole] = useState<Role>('student')
   const roleRef = useRef(role); roleRef.current = role
+  const accessGeneration = useRef(0)
+  const loginAttempt = useRef(0)
+  const [sessionStatus, setSessionStatus] = useState<'checking' | 'locked' | 'unlocked'>('checking')
+  const [sessionMessage, setSessionMessage] = useState('')
+  const [sessionExpiresAt, setSessionExpiresAt] = useState<string>()
+  const [pendingRole, setPendingRole] = useState<'technician' | 'auditor' | null>(null)
+  const [closingSession, setClosingSession] = useState(false)
+  const [closePending, setClosePending] = useState(isLabSessionClosePending)
   const [page, setPage] = useState<Page>('dashboard')
   const [allAssets, setAssets] = useState<Asset[]>([])
   const [selectedRoom, setSelectedRoom] = useState<LaboratoryRoom>('V313')
@@ -47,13 +56,13 @@ export default function App() {
   const [layout, setLayout] = useState<'grid' | 'list'>('grid')
   const [workflow, setWorkflow] = useState<Workflow>(null)
   const [mobileNav, setMobileNav] = useState(false)
-  const [resetOpen, setResetOpen] = useState(false)
   const [toast, setToast] = useState<{ text: string; error?: boolean } | null>(null)
   const [revision, setRevision] = useState(0)
   const [today, setToday] = useState(localDateISO())
   const [reportRows, setReportRows] = useState<ReportRow[]>([])
   const [reportError, setReportError] = useState('')
   const [reportLoading, setReportLoading] = useState(false)
+  const [exportingReport, setExportingReport] = useState<'csv' | 'pdf' | null>(null)
   const [term, setTerm] = useState('custom')
   const [from, setFrom] = useState(() => { const d = new Date(); d.setDate(d.getDate() - 90); return localDateISO(d) })
   const [to, setTo] = useState(localDateISO())
@@ -62,38 +71,117 @@ export default function App() {
   const canReport = role !== 'student'
   const nav = pages.filter(item => role === 'student' ? !['maintenance', 'reports'].includes(item.id) : role === 'auditor' ? !['equipment', 'borrowing'].includes(item.id) : true)
 
+  const activateRole = useCallback((next: Role) => {
+    accessGeneration.current += 1
+    roleRef.current = next
+    setHistory([]); setReportRows([]); setWorkflow(null); setToast(null); setRole(next)
+    setPage('dashboard'); setQuery(''); setFilter('All equipment'); setMobileNav(false)
+    setReportError(''); setExportingReport(null)
+    if (next === 'student') void leaveTechnicianMode()
+  }, [])
+  const lockWorkspace = useCallback((message = 'The laboratory browser is locked. A technician can sign in to reopen it.') => {
+    loginAttempt.current += 1
+    activateRole('student')
+    setAssets([]); setLoading(false); setLoadError(''); setPendingRole(null)
+    setSessionExpiresAt(undefined); setSessionMessage(message); setSessionStatus('locked')
+  }, [activateRole])
+
   const refresh = useCallback(async () => {
     const selected = roleRef.current
-    const [nextAssets, nextHistory] = await Promise.all([mockService.listAssets(selected), mockService.listHistory(selected)])
-    if (roleRef.current === selected) { setAssets(nextAssets); setHistory(nextHistory); setRevision(n => n + 1); setLoadError('') }
+    const generation = accessGeneration.current
+    const [nextAssets, nextHistory] = await Promise.all([service.listAssets(selected), service.listHistory(selected)])
+    if (roleRef.current === selected && accessGeneration.current === generation) { setAssets(nextAssets); setHistory(nextHistory); setRevision(n => n + 1); setLoadError('') }
   }, [])
   useEffect(() => {
     let active = true
-    setLoading(true)
-    refresh().catch(e => { if (active) setLoadError(e instanceof Error ? e.message : 'Unable to load laboratory records.') }).finally(() => { if (active) setLoading(false) })
+    if (isLabSessionClosePending()) {
+      setClosePending(true); setSessionStatus('locked')
+      setSessionMessage('Unable to close the server session. Retry closing it before leaving this browser.')
+      return
+    }
+    getLabSession().then(session => {
+      if (!active) return
+      setSessionStatus(session.unlocked ? 'unlocked' : 'locked')
+      setSessionExpiresAt(session.expiresAt)
+    }).catch(cause => { if (active) { setSessionStatus('locked'); setSessionMessage(cause instanceof Error ? cause.message : 'Unable to connect to the laboratory service.') } })
     return () => { active = false }
-  }, [role, refresh])
+  }, [])
+  useEffect(() => onAccessError(code => {
+    if (code === 'TERMINAL_LOCKED') lockWorkspace('This laboratory session has ended. A technician must sign in to unlock it again.')
+    else {
+      const next = roleRef.current === 'auditor' ? 'auditor' : 'technician'
+      activateRole('student'); setPendingRole(next)
+    }
+  }), [activateRole, lockWorkspace])
+  useEffect(() => {
+    if (sessionStatus !== 'unlocked' || !sessionExpiresAt) return
+    const remaining = new Date(sessionExpiresAt).getTime() - Date.now()
+    if (!Number.isFinite(remaining)) return
+    if (remaining <= 0) { lockWorkspace('This laboratory session has expired. A technician must sign in again.'); return }
+    const id = setTimeout(() => lockWorkspace('This laboratory session has expired. A technician must sign in again.'), Math.min(remaining, 2147483647))
+    return () => clearTimeout(id)
+  }, [sessionStatus, sessionExpiresAt, lockWorkspace])
+  useEffect(() => {
+    if (sessionStatus !== 'unlocked') return
+    const checkSession = () => {
+      const generation = accessGeneration.current
+      void getLabSession().then(session => { if (generation === accessGeneration.current && !session.unlocked) lockWorkspace('This laboratory session has ended. A technician must sign in again.') }).catch(() => undefined)
+    }
+    window.addEventListener('focus', checkSession)
+    return () => window.removeEventListener('focus', checkSession)
+  }, [sessionStatus, lockWorkspace])
+  useEffect(() => {
+    if (sessionStatus !== 'unlocked') return
+    let active = true
+    const generation = accessGeneration.current
+    setLoading(true)
+    refresh().catch(e => { if (active && generation === accessGeneration.current) setLoadError(e instanceof Error ? e.message : 'Unable to load laboratory records.') }).finally(() => { if (active && generation === accessGeneration.current) setLoading(false) })
+    return () => { active = false }
+  }, [role, refresh, sessionStatus])
   useEffect(() => { if (!toast) return; const id = setTimeout(() => setToast(null), 4500); return () => clearTimeout(id) }, [toast])
   useEffect(() => { const id = setInterval(() => setToday(localDateISO()), 60000); return () => clearInterval(id) }, [])
   useEffect(() => {
     let active = true
-    if (!canReport || page !== 'reports') { setReportRows([]); return }
+    const generation = accessGeneration.current
+    if (sessionStatus !== 'unlocked' || !canReport || page !== 'reports') { setReportRows([]); return }
     setReportLoading(true); setReportError(''); setReportRows([])
-    mockService.reports(role, from, to, selectedRoom).then(rows => { if (active) setReportRows(rows) }).catch(e => { if (active) setReportError(e instanceof Error ? e.message : 'Unable to generate report.') }).finally(() => { if (active) setReportLoading(false) })
+    service.reports(role, from, to, selectedRoom).then(rows => { if (active && generation === accessGeneration.current) setReportRows(rows) }).catch(e => { if (active && generation === accessGeneration.current) setReportError(e instanceof Error ? e.message : 'Unable to generate report.') }).finally(() => { if (active && generation === accessGeneration.current) setReportLoading(false) })
     return () => { active = false }
-  }, [role, page, canReport, from, to, revision, selectedRoom])
+  }, [role, page, canReport, from, to, revision, selectedRoom, sessionStatus])
 
   function switchRole(next: Role) {
     if (next === roleRef.current) return
-    roleRef.current = next
-    setHistory([]); setReportRows([]); setWorkflow(null); setToast(null); setRole(next)
-    setPage('dashboard'); setQuery(''); setFilter('All equipment'); setMobileNav(false)
+    if (next !== 'student' && !hasTechnicianAccess()) { setPendingRole(next); return }
+    activateRole(next)
+  }
+  async function authenticate(username: string, password: string) {
+    const attempt = ++loginAttempt.current
+    const next = pendingRole ?? 'technician'
+    const session = await signInTechnician(username, password)
+    if (attempt !== loginAttempt.current) { await leaveTechnicianMode(); throw new Error('Sign-in was cancelled. Please try again.') }
+    setSessionExpiresAt(session.expiresAt); setSessionMessage(''); setClosePending(false); setSessionStatus('unlocked')
+    activateRole(next); setPendingRole(null)
+  }
+  async function closeSession() {
+    if (closingSession) return
+    setClosingSession(true); setClosePending(true)
+    lockWorkspace('Closing the laboratory session…')
+    try { await closeLabSession(); setClosePending(false); setSessionMessage('The laboratory session is closed. A technician can sign in to reopen it.') }
+    catch { setSessionMessage('Unable to close the server session. Retry closing it before leaving this browser.') }
+    finally { setClosingSession(false) }
   }
   function selectRoom(room: LaboratoryRoom) {
     setSelectedRoom(room); setWorkflow(null); setQuery(''); setFilter('All equipment'); setReportRows([]); setToast(null); setMobileNav(false)
   }
   function navigate(next: Page) { setPage(next); setQuery(''); setFilter('All equipment'); setMobileNav(false) }
   async function success(message: string) { await refresh(); setWorkflow(null); setToast({ text: message }) }
+  async function retryRecords() {
+    const generation = accessGeneration.current
+    setLoading(true)
+    try { await refresh() }
+    catch (cause) { if (generation === accessGeneration.current) setLoadError(cause instanceof Error ? cause.message : 'Unable to load laboratory records.') }
+    finally { if (generation === accessGeneration.current) setLoading(false) }
+  }
   function openAssetAction(asset: Asset) {
     if (role === 'auditor') setWorkflow({ type: 'details', asset })
     else if (asset.status === 'In Use') setWorkflow({ type: 'return', asset })
@@ -119,13 +207,24 @@ export default function App() {
     const ranges: Record<string, [string, string]> = { t1: ['2026-09-01', '2026-12-31'], t2: ['2027-01-01', '2027-04-30'], t3: ['2027-05-01', '2027-08-31'] }
     if (ranges[value]) { setFrom(ranges[value][0]); setTo(ranges[value][1]) }
   }
-  function downloadCsv() {
-    if (!canReport || reportError || reportLoading) return
-    const url = URL.createObjectURL(new Blob([reportToCsv(reportRows)], { type: 'text/csv;charset=utf-8;' }))
-    const a = document.createElement('a'); a.href = url; a.download = `LMS_${selectedRoom}_Utilization_${from}_${to}.csv`; a.click()
-    setTimeout(() => URL.revokeObjectURL(url), 1000)
-    setToast({ text: 'Utilization report downloaded.' })
+  async function downloadReport(format: 'csv' | 'pdf') {
+    if (!canReport || reportError || reportLoading || exportingReport) return
+    const generation = accessGeneration.current
+    setExportingReport(format)
+    try {
+      const blob = await service.exportReport(role, from, to, selectedRoom, format)
+      if (generation !== accessGeneration.current) return
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a'); a.href = url; a.download = `LMS_${selectedRoom}_Utilization_${from}_${to}.${format}`
+      document.body.appendChild(a); a.click(); a.remove()
+      setTimeout(() => URL.revokeObjectURL(url), 1000)
+      setToast({ text: `Utilization ${format.toUpperCase()} report downloaded.` })
+    } catch (cause) { if (generation === accessGeneration.current) setToast({ text: cause instanceof Error ? cause.message : 'Unable to export the report.', error: true }) }
+    finally { if (generation === accessGeneration.current) setExportingReport(null) }
   }
+
+  if (sessionStatus === 'checking') return <div className="login-shell"><p className="session-working" role="status"><LoaderCircle className="mr-2 inline size-4 animate-spin" aria-hidden="true" />Checking laboratory access…</p></div>
+  if (sessionStatus === 'locked') return closingSession ? <div className="login-shell"><p className="session-working" role="status">Closing laboratory session…</p></div> : closePending ? <div className="login-shell"><main className="login-card"><LockKeyhole className="mb-4 text-[#006a4e]" size={30} aria-hidden="true" /><h1>Laboratory workspace locked</h1><p className="login-message" role="alert">{sessionMessage}</p><Button className="login-submit" onClick={() => { void closeSession() }}>Retry closing session</Button></main></div> : <TechnicianLogin onSignIn={authenticate} message={sessionMessage} />
 
   return <div className="shell">
     <a href="#main-content" className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[100] focus:bg-white focus:p-3">Skip to content</a>
@@ -134,17 +233,17 @@ export default function App() {
       <div className="brand"><div className="brand-mark"><Activity size={25} strokeWidth={1.8} /></div><div><div className="brand-name lms-brand-name">Laboratory<br />Management System</div><div className="brand-sub">DLSU · COMPUTER ENGINEERING</div></div></div>
       <div className="nav-section">WORKSPACE</div>
       <nav aria-label="Main navigation">{nav.map(item => <button key={item.id} className={`nav-item ${page === item.id ? 'active' : ''}`} onClick={() => navigate(item.id)} aria-current={page === item.id ? 'page' : undefined}><item.icon size={17} strokeWidth={1.65} />{item.name}{item.id === 'maintenance' && flagged.length > 0 && <span className="nav-count">{flagged.length}</span>}</button>)}</nav>
-      <div className="sidebar-bottom"><div className="lab-note"><div className="flex items-center gap-2 text-[11px] font-semibold text-[#4e6a56]"><FlaskConical size={14} /> Laboratory Management System</div><p>De La Salle University<br />Computer Engineering Department<br /><strong className="selected-room-note">{selectedRoom === 'V302A' ? 'V302A · Laboratory storage' : 'V313 · Laboratory'}</strong></p><div className="mt-3 flex items-center gap-1.5 text-[9px] text-[#6e8c77]"><span className="h-1.5 w-1.5 rounded-full bg-[#68a77f]" /> Software-only asset management</div></div><button className="flex items-center gap-2 px-2 text-[10px] text-[#97a49a] hover:text-[#006a4e]" onClick={() => setResetOpen(true)}><RotateCcw size={12} /> Reset demo data</button><div className="profile-row"><div className="profile-icon"><RoleIcon size={17} /></div><div><div className="profile-name">{roleLabels[role]} workspace</div><div className="profile-meta">{role === 'auditor' ? 'Read-only access' : `${selectedRoom} · Demo session`}</div></div><ChevronRight size={13} className="ml-auto text-[#a3afa6]" /></div></div>
+      <div className="sidebar-bottom"><div className="lab-note"><div className="flex items-center gap-2 text-[11px] font-semibold text-[#4e6a56]"><FlaskConical size={14} /> Laboratory Management System</div><p>De La Salle University<br />Computer Engineering Department<br /><strong className="selected-room-note">{selectedRoom === 'V302A' ? 'V302A · Laboratory storage' : 'V313 · Laboratory'}</strong></p><div className="mt-3 flex items-center gap-1.5 text-[9px] text-[#6e8c77]"><span className="h-1.5 w-1.5 rounded-full bg-[#68a77f]" /> Software-only asset management</div></div><button className="session-action" onClick={() => { void closeSession() }} disabled={closingSession}><LogOut size={14} /> Close lab session</button><div className="profile-row"><div className="profile-icon"><RoleIcon size={17} /></div><div><div className="profile-name">{roleLabels[role]} workspace</div><div className="profile-meta">{role === 'auditor' ? 'Read-only compliance preview' : role === 'student' ? `${selectedRoom} · Student terminal` : `${selectedRoom} · Signed in`}</div></div><ChevronRight size={13} className="ml-auto text-[#a3afa6]" /></div></div>
     </aside>
     <div className="workspace"><header className="topbar no-print"><div className="header-context flex items-center gap-3"><button className="mobile-menu" aria-label="Open navigation" onClick={() => setMobileNav(true)}><Menu size={19} /></button><div className="breadcrumb"><span>Workspace</span><ChevronRight size={12} /><strong>{pages.find(p => p.id === page)?.name}</strong></div></div><div className="header-controls"><div className="room-switch"><label htmlFor="laboratory-room">Laboratory</label><select id="laboratory-room" className="native-select" value={selectedRoom} onChange={e => selectRoom(e.target.value as LaboratoryRoom)}>{LABORATORIES.map(room => <option key={room} value={room}>{room === 'V302A' ? 'V302A · Storage' : 'V313 · Laboratory'}</option>)}</select></div><div className="role-switch"><span className="role-label">Preview as</span><div className="role-buttons" role="group" aria-label="Role switcher">{(['student', 'technician', 'auditor'] as Role[]).map(r => { const Icon = roleIcons[r]; return <button key={r} title={roleDescriptions[r]} className={`role-button ${role === r ? 'selected' : ''}`} aria-pressed={role === r} onClick={() => switchRole(r)}><Icon size={13} />{roleLabels[r]}</button> })}</div></div></div></header>
       <main id="main-content" className="page">
         <div className="page-heading"><div><div className="eyebrow">De La Salle University · {selectedRoom}</div><h1>{title}</h1><p>{subtitle}</p></div><div className="page-tools">{canEdit && page === 'equipment' ? <Button onClick={() => setWorkflow({ type: 'add' })}><Plus size={15} /> Add equipment</Button> : page !== 'reports' ? <span className="date-label"><CalendarDays size={13} />{dateText(today)}</span> : null}</div></div>
-        {loading ? <div className="loading"><RotateCcw size={16} className="animate-spin" /> Loading laboratory records…</div> : loadError ? <div className="empty-state" role="alert"><h3>Unable to load records</h3><p>{loadError}</p><Button variant="outline" onClick={() => { setLoading(true); refresh().finally(() => setLoading(false)) }}>Try again</Button></div> : <>
+        {loading ? <div className="loading"><RotateCcw size={16} className="animate-spin" /> Loading laboratory records…</div> : loadError ? <div className="empty-state" role="alert"><h3>Unable to load records</h3><p>{loadError}</p><Button variant="outline" onClick={() => { void retryRecords() }}>Try again</Button></div> : <>
           {page === 'dashboard' && <div className="stats-grid"><Stat title="Total equipment" value={assets.length} footer="Serialized laboratory instruments" icon={Boxes} /><Stat title="Available for use" value={available.length} footer="Ready for your next session" icon={CheckCircle2} accent="green" /><Stat title="Currently in use" value={inUse.length} footer="Active equipment checkouts" icon={ArrowLeftRight} /><Stat title={role === 'student' ? 'Out for calibration' : 'Needs attention'} value={role === 'student' ? inTransit.length : flagged.length} footer={role === 'student' ? 'Expected return dates tracked' : 'Calibration & lifecycle review'} icon={Wrench} accent="amber" /></div>}
           {(page === 'dashboard' || page === 'maintenance') && canReport && flagged.length > 0 && <div className="maintenance-banner"><div className="flex items-center gap-3"><div className="banner-icon"><Wrench size={17} strokeWidth={1.7} /></div><div><div className="text-[12px] font-semibold text-[#6d754b]">Lifecycle & maintenance alerts</div><div className="banner-text">{calibrationCount} calibration due · {replacementCount} replacement recommended · {inTransit.length} out for calibration</div></div></div>{page !== 'maintenance' && <Button variant="ghost" className="h-8 shrink-0 text-[10px] text-[#81894d]" onClick={() => navigate('maintenance')}>Review alerts <ArrowRight size={13} /></Button>}</div>}
           {page === 'reports' && canReport ? <>
             <div className="report-controls"><div><label htmlFor="report-term">Reporting period</label><select id="report-term" className="native-select" value={term} onChange={e => selectTerm(e.target.value)}><option value="custom">Custom date range</option><option value="t1">Term 1 · AY 2026–2027</option><option value="t2">Term 2 · AY 2026–2027</option><option value="t3">Term 3 · AY 2026–2027</option></select></div><div><label htmlFor="report-from">From</label><Input id="report-from" type="date" value={from} onChange={e => { setTerm('custom'); setFrom(e.target.value) }} /></div><div><label htmlFor="report-to">To</label><Input id="report-to" type="date" value={to} onChange={e => { setTerm('custom'); setTo(e.target.value) }} /></div><span className="report-stamp"><ShieldCheck size={14} /> Five-column format</span><p className="col-span-full m-0 text-[9px] text-[#96a196]">Term presets use a sample academic calendar. Use a custom date range for your official term dates.</p></div>
-            <div className="section-heading"><div><h2>Utilization report</h2><p>{reportRows.length} equipment records · Categorized hours for the selected period</p></div><div className="report-actions"><Button variant="outline" onClick={downloadCsv} disabled={reportLoading || !!reportError}><Download size={13} /> Export CSV</Button><Button onClick={() => { if (canReport && !reportError && !reportLoading) window.print() }} disabled={reportLoading || !!reportError}><Printer size={13} /> Print / Save PDF</Button></div></div>
+            <div className="section-heading"><div><h2>Utilization report</h2><p>{reportRows.length} equipment records · Categorized hours for the selected period</p></div><div className="report-actions"><Button variant="outline" onClick={() => { void downloadReport('csv') }} disabled={reportLoading || !!reportError || !!exportingReport}>{exportingReport === 'csv' ? <LoaderCircle size={13} className="animate-spin" /> : <Download size={13} />} Export CSV</Button><Button onClick={() => { void downloadReport('pdf') }} disabled={reportLoading || !!reportError || !!exportingReport}>{exportingReport === 'pdf' ? <LoaderCircle size={13} className="animate-spin" /> : <FileText size={13} />} Export PDF</Button></div></div>
             <div className="print-only"><h1>Equipment Utilization Report</h1><p>De La Salle University · Laboratory Management System · {selectedRoom}</p><p>Period: {from} to {to} · Generated {dateText(today)}</p></div>
             {reportError ? <div className="form-error" role="alert">{reportError}</div> : reportLoading ? <div className="loading">Preparing report…</div> : <div className="data-table-wrap"><table className="data-table report-table" aria-label="Utilization report"><thead><tr>{REPORT_COLUMNS.map(col => <th key={col} scope="col">{col}</th>)}</tr></thead><tbody>{reportRows.map((row, i) => <tr key={i}>{REPORT_COLUMNS.map(col => <td key={col}>{row[col]}</td>)}</tr>)}</tbody></table></div>}
           </> : <>
@@ -154,12 +253,12 @@ export default function App() {
             {page === 'dashboard' && shown.length < filtered.length && <div className="mt-6 text-center"><Button variant="ghost" className="text-[11px] text-[#6f8a77]" onClick={() => navigate('equipment')}>View all {assets.length} instruments <ArrowRight size={13} /></Button></div>}
           </>}
         </>}
-        <footer className="footer-note no-print"><span><LockKeyhole size={10} /> {canEdit ? 'Borrower linkage is visible in the technician view.' : 'Borrower identities are excluded from this view.'}</span><span className="demo-label"><span className="h-1 w-1 rounded-full bg-[#baa979]" /> Interactive demo · Synthetic records</span></footer>
+        <footer className="footer-note no-print"><span><LockKeyhole size={10} /> {canEdit ? 'Student ID linkage is visible in the technician view.' : 'Student identities are excluded from this view.'}</span><span className="demo-label"><span className="h-1 w-1 rounded-full bg-[#68a77f]" /> Connected laboratory records</span></footer>
       </main>
     </div>
     {!loading && !loadError && <UrgentPanel assets={assets} room={selectedRoom} today={today} onSelect={asset => setWorkflow({ type: 'details', asset })} />}
     <WorkflowDialogs workflow={workflow} onClose={() => setWorkflow(null)} role={role} assets={allAssets} history={history} onSuccess={success} defaultRoom={selectedRoom} />
-    <Dialog open={resetOpen} onOpenChange={setResetOpen}><DialogContent className="max-w-[430px]"><DialogHeader><DialogTitle>Reset this demo session?</DialogTitle><DialogDescription>This restores the ten sample instruments and their synthetic history. Changes made in this browser session will be cleared.</DialogDescription></DialogHeader><div className="form-footer"><Button variant="outline" onClick={() => setResetOpen(false)}>Cancel</Button><Button onClick={async () => { try { await mockService.reset(); setResetOpen(false); await refresh(); setToast({ text: 'Sample equipment restored.' }) } catch (error) { setToast({ text: error instanceof Error ? error.message : 'Unable to reset the demo session.', error: true }) } }}>Reset demo</Button></div></DialogContent></Dialog>
+    <Dialog open={pendingRole !== null} onOpenChange={open => { if (!open) { loginAttempt.current += 1; void leaveTechnicianMode(); setPendingRole(null) } }}><DialogContent className="sm:max-w-[430px]"><DialogHeader><DialogTitle>Technician sign-in required</DialogTitle><DialogDescription>{pendingRole === 'auditor' ? 'Sign in as a technician to open the read-only compliance preview.' : 'Re-enter technician credentials to manage equipment and view private student records.'}</DialogDescription></DialogHeader><TechnicianLogin compact onSignIn={authenticate} /></DialogContent></Dialog>
     {toast && <div className={`toast-message no-print ${toast.error ? 'error' : ''}`} role="status"><CheckCircle2 size={16} className="shrink-0" />{toast.text}<button className="ml-3" aria-label="Dismiss notification" onClick={() => setToast(null)}><X size={13} /></button></div>}
   </div>
 }

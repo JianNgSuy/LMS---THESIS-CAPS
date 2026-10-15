@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
 import { AlertTriangle, ArrowRight, Check, LoaderCircle, Package, Upload, X } from 'lucide-react'
 import { CATEGORIES, CONDITIONS, LABORATORIES, lifecycleFlags, localDateISO, parseLocalDate, type Asset, type Category, type Condition, type LaboratoryRoom, type Role, type TechnicianUsage, type Usage } from '../lib/domain'
-import { mockService } from '../lib/mock-service'
+import { service } from '../lib/service'
 import { PHOTO_ACCEPT, normalizeEquipmentPhoto } from '../lib/photo'
 import { Button } from './ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from './ui/dialog'
@@ -35,7 +35,7 @@ const titles = {
 }
 
 const descriptions = {
-  checkout: 'Enter your borrower ID, then choose a category to confirm checkout.',
+  checkout: 'Enter your student ID, then choose a category to confirm checkout.',
   return: 'Record the time used and the equipment condition on return.',
   calibration: 'Record transit dates so the laboratory can track the expected return.',
   complete: 'Confirm this equipment has returned and record its calibration date.',
@@ -140,12 +140,12 @@ function WorkflowDialog({ workflow, onClose, role, assets, history, onSuccess, d
   function submitCheckout(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!asset) return
-    if (!borrowerId.trim()) { setError('Enter a borrower ID to continue.'); return }
-    if (borrowerId.trim().length > 100) { setError('Borrower ID must be 100 characters or fewer.'); return }
+    if (!borrowerId.trim()) { setError('Enter a student ID to continue.'); return }
+    if (borrowerId.trim().length > 100) { setError('Student ID must be 100 characters or fewer.'); return }
     const submitter = (event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null
     const selected = submitter?.value || 'Instructional'
     const category = CATEGORIES.includes(selected as Category) ? selected as Category : 'Instructional'
-    void perform(() => mockService.checkout(role, { assetId: asset.id, borrowerId, category }), `${asset.id} checked out for ${category.toLowerCase()} use.`)
+    void perform(() => service.checkout(role, { assetId: asset.id, borrowerId, category }), `${asset.id} checked out for ${category.toLowerCase()} use.`)
   }
 
   function submitReturn(event: FormEvent<HTMLFormElement>) {
@@ -154,7 +154,7 @@ function WorkflowDialog({ workflow, onClose, role, assets, history, onSuccess, d
     const utilizedHours = Number(hours)
     if (!hours || !Number.isFinite(utilizedHours) || utilizedHours < 0.01) { setError('Enter at least 0.01 utilized hours.'); return }
     if (!remarks.trim()) { setError('Enter condition remarks for the return record.'); return }
-    void perform(() => mockService.returnAsset(role, { assetId: asset.id, hours: utilizedHours, condition, remarks }), `${asset.id} returned. ${utilizedHours} utilized hours recorded.`)
+    void perform(() => service.returnAsset(role, { assetId: asset.id, hours: utilizedHours, condition, remarks }), `${asset.id} returned. ${utilizedHours} utilized hours recorded.`)
   }
 
   function submitCalibration(event: FormEvent<HTMLFormElement>) {
@@ -163,7 +163,7 @@ function WorkflowDialog({ workflow, onClose, role, assets, history, onSuccess, d
     if (!transitStart || !estimatedReturn) { setError('Enter the transit start and estimated return dates.'); return }
     if (transitStart > today) { setError('Transit start cannot be in the future.'); return }
     if (estimatedReturn < transitStart) { setError('Estimated return must be on or after transit start.'); return }
-    void perform(() => mockService.sendForCalibration(role, { assetId: asset.id, transitStart, estimatedReturn }), `${asset.id} marked out for calibration.`)
+    void perform(() => service.sendForCalibration(role, { assetId: asset.id, transitStart, estimatedReturn }), `${asset.id} marked out for calibration.`)
   }
 
   function submitComplete(event: FormEvent<HTMLFormElement>) {
@@ -171,7 +171,7 @@ function WorkflowDialog({ workflow, onClose, role, assets, history, onSuccess, d
     if (!asset) return
     if (!calibrationDate) { setError('Enter the completed calibration date.'); return }
     if (!confirmed) { setError('Confirm that the unit has returned and its calibration is complete.'); return }
-    void perform(() => mockService.completeCalibration(role, asset.id, calibrationDate), `${asset.id} calibration completed. Equipment is available.`)
+    void perform(() => service.completeCalibration(role, asset.id, calibrationDate), `${asset.id} calibration completed. Equipment is available.`)
   }
 
   function submitAsset(event: FormEvent<HTMLFormElement>) {
@@ -185,7 +185,7 @@ function WorkflowDialog({ workflow, onClose, role, assets, history, onSuccess, d
     }
     if (!draft.purchasedOn || !draft.lastCalibratedOn) { setError('Purchase and last calibration dates are required.'); return }
     if (draft.purchasedOn > today || draft.lastCalibratedOn > today) { setError('Purchase and calibration dates cannot be in the future.'); return }
-    void perform(() => mockService.saveAsset(role, draft), `${draft.id.trim()} ${workflow.type === 'add' ? 'added to inventory' : 'updated'}.`)
+    void perform(() => service.saveAsset(role, draft), `${draft.id.trim()} ${workflow.type === 'add' ? 'added to inventory' : 'updated'}.`)
   }
 
   const footer = (label: string, destructive = false) => (
@@ -218,9 +218,9 @@ function WorkflowDialog({ workflow, onClose, role, assets, history, onSuccess, d
         {denied ? <p className="form-error" role="alert">Your selected role has read-only access to this workflow.</p> : <>
           {workflow.type === 'checkout' && <form noValidate onSubmit={submitCheckout} aria-describedby={error ? 'workflow-error' : undefined}>
             <div className="form-field">
-              <Label htmlFor="checkout-borrower">Borrower ID</Label>
+              <Label htmlFor="checkout-borrower">Student ID</Label>
               <Input id="checkout-borrower" autoFocus autoComplete="off" placeholder="e.g. 12345678" value={borrowerId} onChange={(event) => setBorrowerId(event.target.value)} maxLength={100} disabled={busy} required aria-invalid={Boolean(error)} />
-              <p className="field-hint">Your ID is recorded privately and is visible only to laboratory technicians.</p>
+              <p className="field-hint">Your ID is recorded privately and is visible only to laboratory technicians. Leave your physical student ID with the laboratory technician while borrowing equipment.</p>
             </div>
             <div className="form-field">
               <Label>Choose a category to confirm checkout</Label>
@@ -295,7 +295,7 @@ function WorkflowDialog({ workflow, onClose, role, assets, history, onSuccess, d
             {errorMessage}{footer(workflow.type === 'add' ? 'Add equipment' : 'Save changes')}
           </form>}
 
-          {workflow.type === 'delete' && asset && <form onSubmit={(event) => { event.preventDefault(); void perform(() => mockService.deleteAsset(role, asset.id), `${asset.id} removed from inventory.`) }}>
+          {workflow.type === 'delete' && asset && <form onSubmit={(event) => { event.preventDefault(); void perform(() => service.deleteAsset(role, asset.id), `${asset.id} removed from inventory.`) }}>
             <div className="delete-warning"><AlertTriangle className="size-5 shrink-0" aria-hidden="true" /><p>Delete <strong>{asset.id}</strong> from the active inventory? Existing usage histories are retained. This action cannot be undone from the inventory.</p></div>
             {asset.status !== 'Available' && <p className="form-error">Return this unit or complete its calibration before deleting it.</p>}
             {errorMessage}<div className="form-footer"><Button type="button" variant="outline" onClick={onClose} disabled={busy}>Cancel</Button><Button type="submit" variant="destructive" disabled={busy || asset.status !== 'Available'}>{busy && <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />}Delete equipment</Button></div>
@@ -321,7 +321,7 @@ function WorkflowDialog({ workflow, onClose, role, assets, history, onSuccess, d
                 <div className="history-heading"><strong>{entry.category}</strong><span>{entry.returnedAt ? `${entry.hours} h utilized` : 'Currently in use'}</span></div>
                 <p>Checked out {formatTimestamp(entry.checkedOutAt)}</p>
                 {entry.returnedAt && <p>Returned {formatTimestamp(entry.returnedAt)} · {entry.condition}</p>}
-                {role === 'technician' && 'borrowerId' in entry && <p className="private-borrower">Borrower ID: <strong>{entry.borrowerId}</strong></p>}
+                {role === 'technician' && 'borrowerId' in entry && <p className="private-borrower">Student ID: <strong>{entry.borrowerId}</strong></p>}
               </li>)}</ul>}
             </section>
             <div className="form-footer"><Button type="button" variant="outline" onClick={onClose}>Close details</Button></div>
