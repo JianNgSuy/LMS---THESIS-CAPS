@@ -1,8 +1,8 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { database, rpc, technician } from '../server/database'
-import { ApiError, checkOrigin, cookieToken, json, photoPayload, readJson, setTerminalCookie, textField } from '../server/http'
-import { reportCsv, reportPdf } from '../server/reports'
-import { CATEGORIES, CONDITIONS, LABORATORIES, inclusiveDateRange, publicUsage, type Usage, type ReportRow } from '../src/lib/domain'
+import { database, rpc, technician } from '../server/database.js'
+import { ApiError, checkOrigin, cookieToken, json, photoPayload, readJson, setTerminalCookie, textField } from '../server/http.js'
+import { reportCsv, reportPdf } from '../server/reports.js'
+import { CATEGORIES, CONDITIONS, LABORATORIES, inclusiveDateRange, publicUsage, type Usage, type ReportRow } from '../src/lib/domain.js'
 
 export default async function handler(req: IncomingMessage & { body?: unknown }, res: ServerResponse) {
   res.setHeader('Cache-Control', 'private, no-store'); res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('Referrer-Policy', 'same-origin')

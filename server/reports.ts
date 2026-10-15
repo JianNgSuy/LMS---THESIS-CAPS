@@ -1,7 +1,7 @@
 import { stringify } from 'csv-stringify/sync'
 import pdfmake from 'pdfmake'
 import type { TDocumentDefinitions, TableCell } from 'pdfmake/interfaces'
-import { REPORT_COLUMNS, type ReportRow } from '../src/lib/domain'
+import { REPORT_COLUMNS, type ReportRow } from '../src/lib/domain.js'
 pdfmake.addFonts({ Helvetica: { normal: 'Helvetica', bold: 'Helvetica-Bold', italics: 'Helvetica-Oblique', bolditalics: 'Helvetica-BoldOblique' } })
 pdfmake.setUrlAccessPolicy(() => false)
 pdfmake.setLocalAccessPolicy(path => ['Helvetica', 'Helvetica-Bold', 'Helvetica-Oblique', 'Helvetica-BoldOblique'].includes(path))
