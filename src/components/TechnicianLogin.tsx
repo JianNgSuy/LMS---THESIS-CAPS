@@ -41,7 +41,7 @@ export function TechnicianLogin({ onSignIn, message, compact = false }: Technici
         <Button className="login-submit" type="submit" disabled={busy}>{busy ? <LoaderCircle className="size-4 animate-spin" aria-hidden="true" /> : <LockKeyhole className="size-4" aria-hidden="true" />}{busy ? 'Signing in…' : compact ? 'Sign in as technician' : 'Sign in & unlock laboratory'}{!busy && <ArrowRight className="size-4" aria-hidden="true" />}</Button>
       </form>
       <p className="temporary-access">Temporary test access: <strong>technician</strong> / <strong>technician</strong></p>
-      {!compact && <p className="login-footer">CpE Laboratory V313 & V302A · Equipment management & room tracking</p>}
+      {!compact && <p className="login-footer">V313 & V302A · Laboratory Equipment Room · Equipment management & room tracking</p>}
     </div>
   </div>
 }

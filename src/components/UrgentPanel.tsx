@@ -21,7 +21,7 @@ export function UrgentPanel({ assets, room, today, onSelect, compact = false }: 
   const ToggleIcon = expanded ? ChevronDown : ChevronUp
 
   return (
-    <aside className={`urgent-panel ${urgent.length > 0 ? 'has-urgent' : ''}`} aria-label={`Urgent equipment in Laboratory ${room}`}>
+    <aside className={`urgent-panel ${urgent.length > 0 ? 'has-urgent' : ''}`} aria-label={`Urgent equipment in ${room} Laboratory Equipment Room`}>
       <button
         type="button"
         className="urgent-panel-toggle"
@@ -32,7 +32,7 @@ export function UrgentPanel({ assets, room, today, onSelect, compact = false }: 
         <span className={`urgent-panel-icon ${urgent.length === 0 ? 'is-clear' : ''}`}>
           {urgent.length > 0 ? <AlertCircle size={17} aria-hidden="true" /> : <CheckCircle2 size={17} aria-hidden="true" />}
         </span>
-        <span className="urgent-panel-heading"><strong>Urgent attention</strong><span>Laboratory {room}</span></span>
+        <span className="urgent-panel-heading"><strong>Urgent attention</strong><span>{room} · Laboratory Equipment Room</span></span>
         <span className="urgent-panel-count" aria-live="polite" aria-atomic="true">{urgent.length}<span className="sr-only"> urgent assets</span></span>
         <ToggleIcon size={16} className="urgent-panel-chevron" aria-hidden="true" />
       </button>

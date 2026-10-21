@@ -278,7 +278,7 @@ function WorkflowDialog({ workflow, onClose, role, assets, history, onSuccess, d
               <div className="form-field"><Label htmlFor="asset-serial">Serial number</Label><Input id="asset-serial" value={draft.serial} placeholder="Manufacturer serial" onChange={(event) => updateDraft('serial', event.target.value)} disabled={busy} required /></div>
             </div>
             <div className="form-field"><Label htmlFor="asset-name">Equipment name</Label><Input id="asset-name" value={draft.name} placeholder="Digital Storage Oscilloscope" onChange={(event) => updateDraft('name', event.target.value)} disabled={busy} required /></div>
-            <div className="form-field"><Label htmlFor="asset-room">Laboratory room</Label><select id="asset-room" className="native-select" value={draft.room} onChange={(event) => updateDraft('room', event.target.value as LaboratoryRoom)} disabled={busy} required>{LABORATORIES.map((room) => <option key={room} value={room}>CpE Laboratory {room}</option>)}</select></div>
+            <div className="form-field"><Label htmlFor="asset-room">Laboratory room</Label><select id="asset-room" className="native-select" value={draft.room} onChange={(event) => updateDraft('room', event.target.value as LaboratoryRoom)} disabled={busy} required>{LABORATORIES.map((room) => <option key={room} value={room}>{room} · Laboratory Equipment Room</option>)}</select></div>
             <div className="field-grid">
               <div className="form-field"><Label htmlFor="asset-manufacturer">Manufacturer</Label><Input id="asset-manufacturer" value={draft.manufacturer} placeholder="e.g. Rigol" onChange={(event) => updateDraft('manufacturer', event.target.value)} disabled={busy} required /></div>
               <div className="form-field"><Label htmlFor="asset-model">Model</Label><Input id="asset-model" value={draft.model} placeholder="e.g. DS1054Z" onChange={(event) => updateDraft('model', event.target.value)} disabled={busy} required /></div>
@@ -304,7 +304,7 @@ function WorkflowDialog({ workflow, onClose, role, assets, history, onSuccess, d
           {workflow.type === 'details' && asset && <>
             <AssetPhoto asset={asset} className="detail-photo" />
             <dl className="detail-grid">
-              <div><dt>Laboratory room</dt><dd>{asset.room}</dd></div>
+              <div><dt>Laboratory room</dt><dd>{asset.room} · Laboratory Equipment Room</dd></div>
               <div><dt>Manufacturer / model</dt><dd>{asset.manufacturer} · {asset.model}</dd></div>
               <div><dt>Serial number</dt><dd>{asset.serial}</dd></div>
               <div><dt>Date purchased</dt><dd>{formatDate(asset.purchasedOn)}</dd></div>
