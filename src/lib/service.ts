@@ -1,5 +1,6 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import type { Asset, Category, Condition, LaboratoryRoom, ReportRow, Role, TechnicianUsage, Usage } from './domain'
+import type { RoomLayout, TagBinding, TrackingSnapshot } from './tracking'
 
 export type LabSession = { unlocked: boolean; expiresAt?: string }
 type AccessErrorCode = 'TERMINAL_LOCKED' | 'TECHNICIAN_REQUIRED'
@@ -132,6 +133,9 @@ function reportPath(from: string, to: string, room?: LaboratoryRoom, format?: 'c
 }
 
 export const service = {
+  tracking(room: LaboratoryRoom): Promise<Omit<TrackingSnapshot, 'layout'> & { layout: RoomLayout | null }> { return json(`/tracking?room=${room}`, {}, null) },
+  async saveLayout(room: LaboratoryRoom, layout: RoomLayout): Promise<void> { await json('/tracking/layout', { method: 'POST', body: JSON.stringify({ room, layout }) }) },
+  async saveTag(binding: TagBinding): Promise<void> { await json('/tracking/tag', { method: 'POST', body: JSON.stringify(binding) }) },
   listAssets(role: Role): Promise<Asset[]> { return json('/assets', {}, roleToken(role)) },
   listHistory(role: Role, assetId?: string): Promise<(Usage | TechnicianUsage)[]> {
     const query = new URLSearchParams()
@@ -177,4 +181,15 @@ export const service = {
     checkGeneration(generation)
     return blob
   },
+}
+
+/** Only the signed-in technician subscribes directly. Student terminals use
+ * capability-checked snapshots; no anonymous access is granted to position tables. */
+export function watchPositions(room: LaboratoryRoom, onChange: () => void, onStatus: (connected: boolean) => void) {
+  if (!accessToken) { onStatus(false); return () => {} }
+  const client = supabaseAuth()
+  const channel = client.channel(`positions-${room}-${crypto.randomUUID()}`)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'lms_position_latest', filter: `room=eq.${room}` }, onChange)
+    .subscribe(status => onStatus(status === 'SUBSCRIBED'))
+  return () => { void client.removeChannel(channel) }
 }

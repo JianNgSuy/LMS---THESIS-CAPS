@@ -9,11 +9,12 @@ interface UrgentPanelProps {
   room: LaboratoryRoom
   today: string
   onSelect: (asset: Asset) => void
+  compact?: boolean
 }
 
-export function UrgentPanel({ assets, room, today, onSelect }: UrgentPanelProps) {
+export function UrgentPanel({ assets, room, today, onSelect, compact = false }: UrgentPanelProps) {
   const [expanded, setExpanded] = useState(() =>
-    typeof window === 'undefined' || !window.matchMedia('(max-width: 600px)').matches,
+    !compact && (typeof window === 'undefined' || !window.matchMedia('(max-width: 600px)').matches),
   )
   const bodyId = useId()
   const urgent = useMemo(() => getUrgentAssets(assets.filter(asset => asset.room === room), today), [assets, room, today])

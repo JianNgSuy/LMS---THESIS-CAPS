@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { database, rpc, technician } from '../server/database.js'
 import { ApiError, checkOrigin, cookieToken, json, photoPayload, readJson, setTerminalCookie, textField } from '../server/http.js'
 import { reportCsv, reportPdf } from '../server/reports.js'
+import { trackingPayload, trackingRoom } from '../server/tracking.js'
 import { CATEGORIES, CONDITIONS, LABORATORIES, inclusiveDateRange, publicUsage, type Usage, type ReportRow } from '../src/lib/domain.js'
 
 export default async function handler(req: IncomingMessage & { body?: unknown }, res: ServerResponse) {
@@ -21,7 +22,13 @@ export default async function handler(req: IncomingMessage & { body?: unknown },
   }
   try {
     if (!['GET', 'POST', 'DELETE'].includes(method)) { res.setHeader('Allow', 'GET, POST, DELETE'); throw new ApiError(405, 'This request method is not supported.') }
-    if (method !== 'GET') checkOrigin(req)
+    if (method !== 'GET' && path !== 'tracking/ingest') checkOrigin(req)
+    if (path === 'tracking/ingest' && method === 'POST') {
+      const match = /^Bearer ([0-9a-f]{64})$/.exec(req.headers.authorization ?? '')
+      if (!match) throw new ApiError(401, 'A gateway credential is required.')
+      const payload = trackingPayload('ingest', await readJson(req))
+      return json(res, 200, await rpc(database(), 'lms_tracking', { p_action: 'ingest', p_payload: payload, p_gateway_token: match[1] }))
+    }
     if (path === 'session') {
       if (method === 'GET') {
         if (!token) return json(res, 200, { unlocked: false })
@@ -39,6 +46,14 @@ export default async function handler(req: IncomingMessage & { body?: unknown },
       setTerminalCookie(req, res, ''); return json(res, 200, { unlocked: false })
     }
     if (!token) throw new ApiError(401, 'Ask a technician to unlock this laboratory terminal.', 'TERMINAL_LOCKED')
+    if (path === 'tracking' && method === 'GET') {
+      return json(res, 200, await rpc(student(), 'lms_tracking', { p_action: 'snapshot', p_payload: { room: trackingRoom(url.searchParams.get('room')) }, p_terminal_token: token }))
+    }
+    if (['tracking/layout', 'tracking/tag', 'tracking/gateway'].includes(path) && method === 'POST') {
+      await requireTerminal()
+      const action = path.slice('tracking/'.length), payload = trackingPayload(action, await readJson(req))
+      return json(res, 200, await rpc(await technician(req), 'lms_tracking', { p_action: action, p_payload: payload }))
+    }
     if (path === 'assets' && method === 'GET') return json(res, 200, await rpc(student(), 'lms_assets', { p_terminal_token: token }))
     if (path === 'history' && method === 'GET') {
       const id = url.searchParams.get('assetId')

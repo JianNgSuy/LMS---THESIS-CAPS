@@ -93,3 +93,8 @@ For complete operating instructions and traceable implementation links, see:
 - [Backend operations, API map, sessions, and local setup](docs/backend-operations.md).
 - [Database migration, optional seed, integration checks, and rollback guidance](supabase/README.md).
 - [Frontend service boundary](src/lib/service.ts), [Node API handler](api/index.ts), and [database access adapter](server/database.ts).
+
+
+## Room tracking and workbench interface
+
+The interface now includes a compact dark workbench and a Room tracking view. See [RTLS integration](docs/rtls-integration.md) for example room layouts, manual shelf slots, isolated simulation, the proposed gateway packet contract, and live-feed authorization.
