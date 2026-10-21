@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 
-import { ArrowRight, Box, Check, Crosshair, Layers, MapPin, Pause, Play, Plus, Radio, Settings2, Trash2, Wifi, WifiOff, ZoomIn, ZoomOut } from 'lucide-react'
+import { ArrowRight, Battery, BatteryLow, Box, Check, Crosshair, Layers, MapPin, Pause, Play, Plus, Radio, Settings2, Moon, Trash2, Wifi, WifiOff, ZoomIn, ZoomOut } from 'lucide-react'
 
 import { Button } from './ui/button'
 
@@ -12,7 +12,7 @@ import type { Asset, LaboratoryRoom, Role } from '@/lib/domain'
 
 import { service, watchPositions } from '@/lib/service'
 
-import { exampleLayout, isPlottable, separateMarkers, shelfAt, simulationFrame, validateLayout, type PositionSample, type RoomLayout, type TagBinding, type TrackingSnapshot } from '@/lib/tracking'
+import { batterySummary, exampleLayout, isPlottable, tagActivity, visiblePositions, separateMarkers, shelfAt, simulationFrame, validateLayout, type PositionSample, type RoomLayout, type TagBinding, type TrackingSnapshot } from '@/lib/tracking'
 
 import './room-map.css'
 
@@ -20,7 +20,7 @@ import './room-map.css'
 
 interface Props { room: LaboratoryRoom; role: Role; assets: Asset[]; onInspect: (asset: Asset) => void }
 
-const timeText = (value?: string) => value ? new Date(value).toLocaleTimeString('en-PH', { hour12: false }) : 'No sample'
+const timeText = (value?: string) => value ? new Date(value).toLocaleString('en-PH', { dateStyle: 'short', timeStyle: 'medium', hour12: false }) : 'No sample'
 
 const errorText = (error: unknown) => error instanceof Error ? error.message : 'Unable to update tracking.'
 
@@ -44,7 +44,7 @@ export function RoomMap({ room, role, assets, onInspect }: Props) {
 
   const [demoBindings, setDemoBindings] = useState<Record<string, TagBinding>>({})
 
-  const [demoSource, setDemoSource] = useState({ assets, layout: snapshot.layout })
+  const [demoSource, setDemoSource] = useState({ assets, layout: snapshot.layout, startedAt: Date.now() })
 
   const refreshRef = useRef<() => Promise<void>>(async () => {})
 
@@ -96,7 +96,7 @@ export function RoomMap({ room, role, assets, onInspect }: Props) {
 
   }, [simulation, paused])
 
-  const generated = useMemo(() => simulationFrame(demoSource.assets, demoSource.layout, tick), [demoSource, tick])
+  const generated = useMemo(() => simulationFrame(demoSource.assets, demoSource.layout, tick, demoSource.startedAt), [demoSource, tick])
 
   const view = simulation ? { ...generated, tags: generated.tags.map(t => demoBindings[t.tagId] ?? t) } : snapshot
 
@@ -112,7 +112,7 @@ export function RoomMap({ room, role, assets, onInspect }: Props) {
 
         const trail = next[p.tagId] ?? []
 
-        if (trail.at(-1)?.eventId !== p.eventId) next[p.tagId] = [...trail, p].slice(-40)
+        if ((trail.at(-1)?.positionObservedAt ?? trail.at(-1)?.observedAt) !== (p.positionObservedAt ?? p.observedAt)) next[p.tagId] = [...trail, p].slice(-40)
 
       }
 
@@ -122,7 +122,11 @@ export function RoomMap({ room, role, assets, onInspect }: Props) {
 
   }, [positions, layout])
 
-  const points = separateMarkers(positions, layout)
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(timer) }, [])
+  const activityNow = simulation ? demoSource.startedAt + tick * 1000 : now
+  const points = separateMarkers(visiblePositions(positions, selectedTag, activityNow), layout)
+  const sleepingCount = positions.filter(p => tagActivity(p, activityNow) === 'asleep').length
 
   const active = tags.find(t => t.tagId === selectedTag)
 
@@ -145,7 +149,7 @@ export function RoomMap({ room, role, assets, onInspect }: Props) {
   function chooseTag(t: TagBinding) { setSelectedTag(t.tagId); if (!shelfPopupOpen) setSelectedShelf(shelfAt(layout, positions.find(p => p.tagId === t.tagId))?.id ?? t.shelfId) }
   function openShelf(id: string, trigger?: HTMLElement | SVGElement) { shelfTriggerRef.current = trigger ?? document.activeElement as HTMLElement; setSelectedShelf(id); setShelfPopupOpen(true) }
 
-  function toggleSimulation() { setDemoSource({ assets, layout: snapshot.layout }); setDemoBindings({}); setSimulation(!simulation); setTick(0); setPaused(false); setTrails({}); setSelectedTag(null); setSelectedShelf(null); setShelfPopupOpen(false); setNotice('') }
+  function toggleSimulation() { setDemoSource({ assets, layout: snapshot.layout, startedAt: Date.now() }); setDemoBindings({}); setSimulation(!simulation); setTick(0); setPaused(false); setTrails({}); setSelectedTag(null); setSelectedShelf(null); setShelfPopupOpen(false); setNotice('') }
 
   async function saveBinding(value: TagBinding) {
 
@@ -185,32 +189,32 @@ export function RoomMap({ room, role, assets, onInspect }: Props) {
 
           {selectedTag && <polyline className="movement-trail" points={(trails[selectedTag] ?? []).map(p => `${px(p.x!)},${py(p.y!)}`).join(' ')} />}
 
-          {points.map(({ sample: p, dx, dy }) => { const x = Math.max(ox + 14, Math.min(ox + roomW - 14, px(p.x! + dx))), y = Math.max(oy + 14, Math.min(oy + roomH - 14, py(p.y! + dy))); const tag = tags.find(t => t.tagId === p.tagId); return <g key={p.tagId} className={`map-tag ${p.quality} ${selectedTag === p.tagId ? 'selected' : ''}`} role="button" tabIndex={0} aria-label={`Locate ${p.tagId}, ${tag?.assetId}, x ${p.x?.toFixed(2)}, y ${p.y?.toFixed(2)} metres`} onClick={() => tag && chooseTag(tag)} onKeyDown={e => { if (tag && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); chooseTag(tag) } }}><line x1={px(p.x!)} y1={py(p.y!)} x2={x} y2={y} className="marker-leader" /><circle className="true-position" cx={px(p.x!)} cy={py(p.y!)} r="2" /><circle className="tag-target" cx={x} cy={y} r="16" /><circle className="tag-dot" cx={x} cy={y} r={selectedTag === p.tagId ? 8 : 6} /><text x={x + 13} y={y - 10}>{p.tagId}</text></g> })}
+          {points.map(({ sample: p, dx, dy }) => { const x = Math.max(ox + 14, Math.min(ox + roomW - 14, px(p.x! + dx))), y = Math.max(oy + 14, Math.min(oy + roomH - 14, py(p.y! + dy))); const tag = tags.find(t => t.tagId === p.tagId); return <g key={p.tagId} className={`map-tag ${p.quality} activity-${tagActivity(p, activityNow)} ${selectedTag === p.tagId ? 'selected' : ''}`} role="button" tabIndex={0} aria-label={`Locate ${p.tagId}, ${tagActivity(p, activityNow)}, ${tag?.assetId}, x ${p.x?.toFixed(2)}, y ${p.y?.toFixed(2)} metres`} onClick={() => tag && chooseTag(tag)} onKeyDown={e => { if (tag && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); chooseTag(tag) } }}><line x1={px(p.x!)} y1={py(p.y!)} x2={x} y2={y} className="marker-leader" /><circle className="true-position" cx={px(p.x!)} cy={py(p.y!)} r="2" /><circle className="tag-target" cx={x} cy={y} r="16" /><circle className="tag-dot" cx={x} cy={y} r={selectedTag === p.tagId ? 8 : 6} /><text x={x + 13} y={y - 10}>{p.tagId}</text></g> })}
 
-          {!points.length && <text x={ox + roomW / 2} y={oy + roomH / 2} className="map-empty" textAnchor="middle">{loading ? 'Loading tracking records…' : 'No valid position samples yet'}</text>}
+          {!points.length && <text x={ox + roomW / 2} y={oy + roomH / 2} className="map-empty" textAnchor="middle">{loading ? 'Loading tracking records…' : sleepingCount ? 'Stored tags are asleep · select equipment to locate' : 'No valid position samples yet'}</text>}
 
         </svg></div>
 
-        <div className="map-legend"><span><i className="good" /> Good fix</span><span><i className="degraded" /> Degraded fix</span><span><Layers size={12} /> Click a shelf to open its contents</span></div><p className="map-footnote">{layout.example ? 'Illustrative room and shelf geometry; not a surveyed floor plan. ' : ''}Origin: bottom left. Separated markers use leader lines to their unchanged coordinates.</p>
+        <div className="map-legend"><span><i className="good" /> Good fix</span><span><i className="degraded" /> Degraded fix</span><span><Moon size={12} /> {sleepingCount} asleep · hidden until selected</span><span><Layers size={12} /> Click a shelf to open its contents</span></div><p className="map-footnote">{layout.example ? 'Illustrative room and shelf geometry; not a surveyed floor plan. ' : ''}Origin: bottom left. Sleeping tags retain their last position and shelf contents. Select one in the list to highlight it. Silence alone is not treated as sleep. Separated markers use leader lines to their unchanged coordinates.</p>
 
       </div>
 
       <aside className="tracking-inspector"><div className="panel-label"><span><Radio size={13} /> TRACKED TAGS</span><span>{tags.length}</span></div><Input aria-label="Search tracked tags" placeholder="Search tag or equipment…" value={filter} onChange={e => setFilter(e.target.value)} />
 
-        <div className="tag-list">{filtered.map(t => { const p = positions.find(p => p.tagId === t.tagId), a = assets.find(a => a.id === t.assetId), locatedShelf = shelfAt(layout, p); return <button key={t.tagId} className={`tag-list-row ${t.tagId === selectedTag ? 'selected' : ''}`} onClick={() => chooseTag(t)}><span className={`quality-dot ${p?.quality ?? 'unknown'}`} /><span><strong>{a?.name ?? t.assetId}</strong><span className="mono">{t.tagId} · {t.assetId}</span><span>{locatedShelf ? `${locatedShelf.label} · estimated` : p && isPlottable(layout, p) ? 'Room floor' : p?.quality === 'invalid' ? 'Invalid fix' : p ? 'Outside room bounds' : 'Awaiting first sample'}</span></span><ArrowRight size={12} /></button> })}{!filtered.length && <p className="inspector-empty">{tags.length ? 'No matching tags.' : 'No real tags registered. Technicians can link equipment below or run the simulation.'}</p>}</div>
+        <div className="tag-list">{filtered.map(t => { const p = positions.find(p => p.tagId === t.tagId), a = assets.find(a => a.id === t.assetId), locatedShelf = shelfAt(layout, p); return <button key={t.tagId} className={`tag-list-row ${t.tagId === selectedTag ? 'selected' : ''}`} onClick={() => chooseTag(t)}><span className={`quality-dot ${tagActivity(p, activityNow) === 'asleep' ? 'asleep' : p?.quality ?? 'unknown'}`} aria-hidden="true" /><span><strong>{a?.name ?? t.assetId}</strong><span className="mono">{t.tagId} · {t.assetId}</span><span className={`tag-activity activity-${tagActivity(p, activityNow)}`}>{tagActivity(p, activityNow) === 'asleep' ? <Moon size={11} /> : <Radio size={11} />}{tagActivity(p, activityNow) === 'unknown' ? 'Activity unknown' : tagActivity(p, activityNow) === 'asleep' ? 'Asleep · last known position' : 'Awake · motion window'}</span><span className={`tag-battery ${p?.battery?.lowBattery || p?.battery?.alarm ? 'battery-warning' : ''}`}>{p?.battery?.lowBattery ? <BatteryLow size={12} /> : <Battery size={12} />}{batterySummary(p?.battery)}</span><span>{locatedShelf ? `${locatedShelf.label} · estimated` : p && isPlottable(layout, p) ? 'Room floor' : p?.quality === 'invalid' ? 'Invalid fix' : p ? 'Outside room bounds' : 'Awaiting first sample'}</span></span><ArrowRight size={12} /></button> })}{!filtered.length && <p className="inspector-empty">{tags.length ? 'No matching tags.' : 'No real tags registered. Technicians can link equipment below or run the simulation.'}</p>}</div>
 
         {role === 'technician' && !simulation && <Button variant="outline" onClick={() => setBinding({ tagId: '', assetId: assets.find(a => !tags.some(t => t.assetId === a.id))?.id ?? '', room, shelfId: null, level: null, slot: null })}><Plus size={13} /> Register tag</Button>}
 
         <div className="panel-label inspector-section"><span>SELECTION</span><span>{active?.tagId ?? 'NONE'}</span></div>
 
-        {active ? <div className="tag-details"><strong>{equipment?.name ?? active.assetId}</strong><dl><dt>Tag / asset</dt><dd>{active.tagId}<br />{active.assetId}</dd><dt>Coordinates</dt><dd>{sample?.x != null && sample.y != null ? `${sample.x.toFixed(3)}, ${sample.y.toFixed(3)} m` : 'No valid fix'}</dd><dt>Quality / anchors</dt><dd>{sample ? `${sample.quality} / ${sample.anchorCount}` : 'No sample'}</dd><dt>Gateway time</dt><dd>{timeText(sample?.observedAt)}</dd><dt>Received</dt><dd>{timeText(sample?.receivedAt)}</dd><dt>Assigned storage</dt><dd>{active.shelfId ? `${active.shelfId} / L${active.level} / slot ${active.slot}` : 'Unassigned'}</dd></dl><p className="map-footnote">Quiet tags may be asleep. A last-known position does not prove the tag is currently transmitting.</p>{shelf && <Button variant="outline" onClick={e => openShelf(shelf.id, e.currentTarget)}><Layers size={13} /> Open shelf view</Button>}{equipment && <Button variant="outline" onClick={() => onInspect(equipment)}><Box size={13} /> Equipment details</Button>}{role === 'technician' && <Button variant="outline" onClick={() => setBinding(active)}><Layers size={13} /> Assign storage slot</Button>}</div> : <p className="inspector-empty">Select a tag on the map or in the list to inspect its position and equipment.</p>}
+        {active ? <div className="tag-details"><strong>{equipment?.name ?? active.assetId}</strong><dl><dt>Tag / asset</dt><dd>{active.tagId}<br />{active.assetId}</dd><dt>Coordinates</dt><dd>{sample?.x != null && sample.y != null ? `${sample.x.toFixed(3)}, ${sample.y.toFixed(3)} m` : 'No valid fix'}</dd><dt>Quality / anchors</dt><dd>{sample ? `${sample.quality} / ${sample.anchorCount}` : 'No sample'}</dd><dt>Position time</dt><dd>{timeText(sample?.positionObservedAt === undefined ? sample?.observedAt : sample.positionObservedAt ?? undefined)}</dd><dt>Activity</dt><dd>{tagActivity(sample, activityNow)}<br />{timeText(sample?.activityObservedAt ?? undefined)}</dd><dt>Received</dt><dd>{timeText(sample?.receivedAt)}</dd><dt>Assigned storage</dt><dd>{active.shelfId ? `${active.shelfId} / L${active.level} / slot ${active.slot}` : 'Unassigned'}</dd></dl><BatteryDetails sample={sample} /><p className="map-footnote">Activity is last reported by the gateway. Missing data is unknown, not asleep. Battery values are last reported measurements, not remaining lifetime estimates.</p><Button variant="outline" onClick={() => setSelectedTag(null)}>Clear selection</Button>{shelf && <Button variant="outline" onClick={e => openShelf(shelf.id, e.currentTarget)}><Layers size={13} /> Open shelf view</Button>}{equipment && <Button variant="outline" onClick={() => onInspect(equipment)}><Box size={13} /> Equipment details</Button>}{role === 'technician' && <Button variant="outline" onClick={() => setBinding(active)}><Layers size={13} /> Assign storage slot</Button>}</div> : <p className="inspector-empty">Select a tag on the map or in the list to inspect its position and equipment.</p>}
 
       </aside>
 
     </div>
 
     <Dialog open={shelfPopupOpen && !!shelf} onOpenChange={setShelfPopupOpen}><DialogContent className="shelf-popup sm:max-w-[1000px]" onCloseAutoFocus={event => { event.preventDefault(); if (!document.querySelector('[role="dialog"][data-state="open"]') && shelfTriggerRef.current?.isConnected) shelfTriggerRef.current.focus() }}><DialogHeader><DialogTitle>{shelf?.label} · Exploded view</DialogTitle><DialogDescription>{room} · Laboratory Equipment Room · {shelf?.levels} levels · {shelf?.slots} slots per level</DialogDescription></DialogHeader><div className="shelf-popup-content"><section className="shelf-explorer" aria-label="Shelf contents">
-      {shelf ? <><p className="shelf-note">Levels and slots are technician assignments, not height measurements. Each tag has its own card, including tags sharing one slot.</p><div className="shelf-levels">{Array.from({ length: shelf.levels }, (_, index) => shelf.levels - index).map(level => <div className="shelf-level" key={level}><div className="shelf-level-label">L{level}<span>Level {level}</span></div><div className="shelf-slots">{Array.from({ length: shelf.slots }, (_, index) => index + 1).map(slot => { const occupants = shelfTags.filter(t => t.shelfId === shelf.id && t.level === level && t.slot === slot); return <div className="shelf-slot" key={slot}><span className="slot-label">SLOT {slot} <span>{occupants.length} tags</span></span>{occupants.map(t => { const p = positions.find(p => p.tagId === t.tagId), located = shelfAt(layout, p)?.id === shelf.id; return <button key={t.tagId} className={`shelf-equipment ${selectedTag === t.tagId ? 'selected' : ''}`} onClick={() => chooseTag(t)}><Box size={14} /><span><strong>{assets.find(a => a.id === t.assetId)?.name ?? t.assetId}</strong><span className="mono">{t.tagId} · {t.assetId}</span><small>{located ? 'Located in shelf footprint' : p ? 'Assigned here · position differs' : 'Assigned here · no position'}</small></span></button> })}{!occupants.length && <span className="slot-empty">No assigned equipment</span>}</div> })}</div></div> )}</div>{shelfTags.some(t => t.shelfId !== shelf.id) && <div className="unassigned-tags"><strong>Located here · level unassigned or assigned elsewhere</strong>{shelfTags.filter(t => t.shelfId !== shelf.id).map(t => <button key={t.tagId} onClick={() => chooseTag(t)}>{t.tagId} / {t.assetId}</button>)}</div>}</> : <div className="shelf-empty"><Layers size={25} /><p>Open a shelf to see its individual levels, storage slots, equipment and tags.</p></div>}
+      {shelf ? <><p className="shelf-note">Levels and slots are technician assignments, not height measurements. Each tag has its own card, including tags sharing one slot.</p><div className="shelf-levels">{Array.from({ length: shelf.levels }, (_, index) => shelf.levels - index).map(level => <div className="shelf-level" key={level}><div className="shelf-level-label">L{level}<span>Level {level}</span></div><div className="shelf-slots">{Array.from({ length: shelf.slots }, (_, index) => index + 1).map(slot => { const occupants = shelfTags.filter(t => t.shelfId === shelf.id && t.level === level && t.slot === slot); return <div className="shelf-slot" key={slot}><span className="slot-label">SLOT {slot} <span>{occupants.length} tags</span></span>{occupants.map(t => { const p = positions.find(p => p.tagId === t.tagId), located = shelfAt(layout, p)?.id === shelf.id; return <button key={t.tagId} className={`shelf-equipment ${selectedTag === t.tagId ? 'selected' : ''}`} onClick={() => chooseTag(t)}><Box size={14} /><span><strong>{assets.find(a => a.id === t.assetId)?.name ?? t.assetId}</strong><span className="mono">{t.tagId} · {t.assetId}</span><small>{tagActivity(p, activityNow) === 'asleep' ? 'Asleep · last known shelf' : located ? 'Located in shelf footprint' : p ? 'Assigned here · position differs' : 'Assigned here · no position'}</small></span></button> })}{!occupants.length && <span className="slot-empty">No assigned equipment</span>}</div> })}</div></div> )}</div>{shelfTags.some(t => t.shelfId !== shelf.id) && <div className="unassigned-tags"><strong>Located here · level unassigned or assigned elsewhere</strong>{shelfTags.filter(t => t.shelfId !== shelf.id).map(t => <button key={t.tagId} onClick={() => chooseTag(t)}>{t.tagId} / {t.assetId}</button>)}</div>}</> : <div className="shelf-empty"><Layers size={25} /><p>Open a shelf to see its individual levels, storage slots, equipment and tags.</p></div>}
 
     </section></div><div className="shelf-popup-footer"><span>{shelfTags.length} tags assigned or located here</span>{equipment && active && shelfTags.some(t => t.tagId === active.tagId) && <Button variant="outline" onClick={() => { setShelfPopupOpen(false); onInspect(equipment) }}><Box size={13} /> View selected equipment</Button>}<Button variant="outline" onClick={() => setShelfPopupOpen(false)}>Close shelf view</Button></div></DialogContent></Dialog>
 
@@ -223,6 +227,21 @@ export function RoomMap({ room, role, assets, onInspect }: Props) {
 }
 
 
+
+
+function BatteryDetails({ sample }: { sample?: PositionSample }) {
+  const b = sample?.battery
+  return <section className={`battery-details ${b?.lowBattery || b?.alarm ? 'battery-warning' : ''}`} aria-label="Tag battery telemetry">
+    <strong><Battery size={14} /> Tag battery</strong>
+    {b ? <><p>{batterySummary(b)}</p><dl>
+      <dt>Low battery flag</dt><dd>{b.lowBattery == null ? 'Not reported' : b.lowBattery ? 'Yes' : 'No'}</dd>
+      <dt>NBM alarm</dt><dd>{b.alarm == null ? 'Not reported' : b.alarm ? 'Active' : 'Clear'}</dd>
+      <dt>Fuel-gauge cycles</dt><dd>{b.chargeCycles?.toLocaleString('en-PH') ?? 'Not reported'}</dd>
+      <dt>Battery word</dt><dd>{b.rawWord == null ? 'Not reported' : `0x${b.rawWord.toString(16).padStart(8, '0').toUpperCase()}`}</dd>
+      <dt>Last reading</dt><dd>{timeText(sample?.batteryObservedAt ?? undefined)}</dd>
+    </dl></> : <p>No battery telemetry received.</p>}
+  </section>
+}
 
 function LayoutEditor({ open, layout, onClose, onSave }: { open: boolean; layout: RoomLayout; onClose: () => void; onSave: (value: RoomLayout) => Promise<void> }) {
 

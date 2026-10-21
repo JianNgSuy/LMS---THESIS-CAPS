@@ -3,8 +3,25 @@ import type { Asset, LaboratoryRoom } from './domain'
 export interface Shelf { id: string; label: string; x: number; y: number; width: number; depth: number; levels: number; slots: number }
 export interface RoomLayout { version: 1; room: LaboratoryRoom; width: number; height: number; example: boolean; shelves: Shelf[] }
 export interface TagBinding { tagId: string; assetId: string; room: LaboratoryRoom; shelfId: string | null; level: number | null; slot: number | null }
-export interface PositionSample { eventId: string; tagId: string; room: LaboratoryRoom; x: number | null; y: number | null; observedAt: string; receivedAt: string; quality: 'good' | 'degraded' | 'invalid'; anchorCount: number; estimatorState: string }
+export type ActivityState = 'awake' | 'asleep' | 'unknown'
+export interface TagBattery { voltageMv?: number; lowBattery?: boolean; alarm?: boolean; chargeCycles?: number; rawWord?: number }
+export interface PositionSample { eventId: string; tagId: string; room: LaboratoryRoom; x: number | null; y: number | null; observedAt: string; receivedAt: string; quality: 'good' | 'degraded' | 'invalid'; anchorCount: number; estimatorState: string; positionObservedAt?: string | null; activityState?: ActivityState; activityObservedAt?: string | null; battery?: TagBattery | null; batteryObservedAt?: string | null }
 export interface TrackingSnapshot { layout: RoomLayout; tags: TagBinding[]; positions: PositionSample[] }
+/** Silence never establishes sleep. Old awake reports become unknown, not asleep. */
+export function tagActivity(p?: PositionSample, now = Date.now()): ActivityState {
+  if (p?.activityState === 'asleep') return 'asleep'
+  if (p?.activityState === 'awake' && now - Date.parse(p.activityObservedAt ?? p.observedAt) <= 15000) return 'awake'
+  return 'unknown'
+}
+export function visiblePositions(positions: PositionSample[], selectedTag: string | null, now = Date.now()) {
+  return positions.filter(p => tagActivity(p, now) !== 'asleep' || p.tagId === selectedTag)
+}
+export function batterySummary(battery?: TagBattery | null) {
+  if (!battery) return 'Battery not reported'
+  const voltage = battery.voltageMv == null ? '' : `${(battery.voltageMv / 1000).toFixed(2)} V`
+  const state = battery.lowBattery ? 'Low battery' : battery.alarm ? 'Battery alarm' : battery.lowBattery === false ? 'Battery OK' : 'Battery reported'
+  return [state, voltage].filter(Boolean).join(' · ')
+}
 export function exampleLayout(room: LaboratoryRoom): RoomLayout {
   return { version: 1, room, width: 5, height: 5, example: true, shelves: [
     { id: 'S-A', label: 'Shelf A', x: .35, y: 3.85, width: 1.85, depth: .65, levels: 3, slots: 3 },
@@ -56,17 +73,19 @@ export function separateMarkers(positions: PositionSample[], layout: RoomLayout)
   }
   return points
 }
-export function simulationFrame(assets: Asset[], layout: RoomLayout, tick: number): TrackingSnapshot {
+export function simulationFrame(assets: Asset[], layout: RoomLayout, tick: number, startedAt = Date.now() - tick * 1000): TrackingSnapshot {
   const tags: TagBinding[] = assets.slice(0, 8).map((a, i) => {
     const shelf = layout.shelves[i % Math.max(1, layout.shelves.length)]
     return { tagId: `SIM-${String(i + 1).padStart(3, '0')}`, assetId: a.id, room: layout.room, shelfId: shelf?.id ?? null, level: shelf ? Math.min(shelf.levels, 1 + i % 3) : null, slot: shelf ? Math.min(shelf.slots, 1 + Math.floor(i / 3) % 3) : null }
   })
-  const time = new Date().toISOString()
   const positions = tags.map((t, i): PositionSample => {
     const shelf = layout.shelves.find(s => s.id === t.shelfId)
     let x = shelf ? shelf.x + shelf.width / 2 : layout.width / 2, y = shelf ? shelf.y + shelf.depth / 2 : layout.height / 2
-    if (i === 0 && tick % 40 < 24) { x = layout.width * (.3 + .38 * Math.sin((tick % 40) / 24 * Math.PI)); y = layout.height * (.27 + .27 * (tick % 24) / 24) }
-    return { eventId: `sim-${tick}-${t.tagId}`, tagId: t.tagId, room: layout.room, x, y, observedAt: time, receivedAt: time, quality: i === 4 ? 'degraded' : 'good', anchorCount: i === 4 ? 3 : 4, estimatorState: 'Simulated EKF output' }
+    const awake = i === 0 && tick % 40 < 24
+    if (awake) { x = layout.width * (.3 + .38 * Math.sin((tick % 40) / 24 * Math.PI)); y = layout.height * (.27 + .27 * (tick % 24) / 24) }
+    const lastTick = i === 0 ? Math.floor(tick / 40) * 40 + Math.min(tick % 40, 24) : 0
+    const time = new Date(startedAt + lastTick * 1000).toISOString()
+    return { eventId: `sim-${lastTick}-${t.tagId}`, tagId: t.tagId, room: layout.room, x, y, observedAt: time, receivedAt: time, positionObservedAt: time, quality: i === 4 ? 'degraded' : 'good', anchorCount: i === 4 ? 3 : 4, estimatorState: 'Simulated EKF output', activityState: awake ? 'awake' : 'asleep', activityObservedAt: time, battery: { voltageMv: i === 4 ? 2380 : 3020 - i * 35, lowBattery: i === 4, alarm: i === 4, chargeCycles: 15000 + i * 670 }, batteryObservedAt: time }
   })
   return { layout, tags, positions }
 }

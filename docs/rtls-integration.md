@@ -74,7 +74,14 @@ and position samples never include Student IDs or borrower names.
   "observedAt": "2026-10-21T08:00:00.000Z",
   "quality": "good",
   "anchorCount": 4,
-  "estimatorState": "ekf_tracking"
+  "estimatorState": "ekf_tracking",
+  "activityState": "awake",
+  "battery": {
+    "voltageMv": 2980,
+    "lowBattery": false,
+    "alarm": false,
+    "chargeCycles": 15300
+  }
 }
 ```
 
@@ -93,6 +100,70 @@ and position samples never include Student IDs or borrower names.
   samples. These are geometric zone estimates; noise near boundaries may produce
   repeated transitions. No unvalidated hysteresis or dwell threshold is assumed.
 
+## Wake-on-motion and battery extension (version 1, additive)
+
+`kind` defaults to `position`, so earlier gateway packets remain accepted. Optional
+`activityState` is `awake`, `asleep`, or `unknown`. The gateway/bridge must report
+the actual firmware activity transition; **missing packets alone never prove
+sleep**. When that signal is not available, leave the state unknown. Report awake
+on motion-triggered blinks and send an explicit sleep transition after the active
+window. The chapter's five-second window restarts on motion; this website does
+not run the firmware timer or infer sleep from network silence. An awake report
+older than 15 seconds is displayed as activity unknown (a UI freshness rule,
+not the firmware sleep threshold). Last reported asleep remains labeled asleep.
+
+Sleeping dots are hidden, while last-known coordinates, shelf counts, assignments
+and equipment cards are retained. Selecting a sleeping tag in the right list or
+shelf popup reveals just that tag's marker; clearing selection hides it again.
+Unknown activity stays visible and is never presented as confirmed sleep.
+
+Use a telemetry-only event for sleep or battery updates without a new location:
+
+```json
+{
+  "version": 1,
+  "kind": "telemetry",
+  "eventId": "0c218985-508d-4786-a89a-7c1a78b71821",
+  "gatewayId": "pi-v313",
+  "tagId": "0x0101",
+  "room": "V313",
+  "observedAt": "2026-10-21T08:00:05.000Z",
+  "activityState": "asleep"
+}
+```
+
+Telemetry needs at least activity or battery data. Coordinates on telemetry
+events are discarded; location quality and its measurement timestamp are
+preserved from the last position event. Position, activity and battery are ordered
+independently by observation time / event ID, so delayed battery updates cannot
+move a tag or erase a newer sleep state. Missing battery fields at the event level
+preserve the last battery reading. Each supplied battery object replaces the
+previous reading as a whole; omit unavailable fields rather than claiming they
+were measured again. Retries must retain all telemetry fields unchanged.
+
+The chapter specifies nRF52833 SAADC cell voltage, NBM alarm/low-battery flags,
+a fuel-gauge DC-DC cycle counter and a packed 32-bit battery word. The cloud
+`battery` object accepts these optional fields (at least one):
+
+| Field | Value / unit |
+| --- | --- |
+| `voltageMv` | Integer cell voltage in millivolts, 0–5000 |
+| `lowBattery` | Boolean decoded low-battery flag |
+| `alarm` | Boolean decoded NBM alarm flag |
+| `chargeCycles` | Unsigned 32-bit fuel-gauge DC-DC cycle count; not battery recharge cycles |
+| `rawWord` | Unsigned 32-bit original packed battery-status word |
+
+The exact firmware bit offsets/scaling are not defined in the attached chapters.
+The bridge supplies decoded values when that format is confirmed; the receiver
+can retain `rawWord` without guessing its layout. The UI displays voltage,
+flags, counter, raw word and reading time, or “Battery not reported.” It does not
+convert voltage/cycle count into percentage or remaining days. The thesis's
+365-day design target is not a measured remaining-life estimate.
+
+Simulation includes one motion-active tag, sleeping shelf tags and a synthetic
+low-battery example. Its timestamps freeze when paused and sleeping positions
+remain unchanged. It never calls ingestion or writes telemetry to Supabase.
+
 ## Live feed and access
 
 Technician and authenticated auditor previews subscribe to `lms_position_latest`
@@ -110,7 +181,8 @@ database retains the accepted history. It is not a historical playback tool.
 
 ## Database and rollback
 
-Applied migration: `20261021082447_room_tracking.sql`. Existing inventory,
+Applied migrations: `20261021082447_room_tracking.sql` and the additive
+`tag_activity_battery` migration. Existing inventory,
 photographs, borrowing and report schemas are preserved. The new RLS tables
 without read policies are intentionally denied by default: snapshots and writes
 go through the authorization-checking `lms_tracking` RPC. Only the latest table
@@ -121,7 +193,7 @@ Retain the additive tables and history. Correct database changes forward rather
 than dropping tracking data. The existing warning about the deliberately weak
 temporary technician password remains; it is unrelated to gateway authorization.
 
-Verification: `src/lib/tracking.test.ts`, `supabase/tests/tracking.sql`, existing
+Verification: `src/lib/tracking.test.ts`, `supabase/tests/tracking.sql`, `supabase/tests/tag-telemetry.sql`, existing
 automated/integration suites, and browser review of simulation, selection, shared
 slots, layout editing, room switching and read-only student controls. SQL fixtures
 are rolled back; no fake real-world position records are seeded.
