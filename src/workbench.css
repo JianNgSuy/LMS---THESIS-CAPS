@@ -22,3 +22,6 @@
 @media(prefers-reduced-motion:reduce){.sidebar{transition:none}}
 [data-slot="dialog-overlay"]{z-index:80}[data-slot="dialog-content"]{z-index:90}
 @media print{.shell,.shell.nav-expanded{display:block;padding:0}.workspace{width:100%}.sidebar{display:none!important}}
+
+/* Equal-height asset states on dark panels. Long labels wrap inside one badge. */
+.asset-status-badge{display:inline-flex;align-items:center;justify-content:flex-start;gap:6px;min-height:28px;max-width:100%;padding:5px 8px;border:1px solid;border-radius:3px;font-size:11px;font-weight:500;line-height:16px;vertical-align:middle;text-align:left;box-sizing:border-box}.asset-status-badge>svg{flex:none;width:14px;height:14px}.asset-status-badge>span{min-width:0;overflow-wrap:anywhere}.asset-status-available{background:#17392f;color:#96e5c1;border-color:#356b54}.asset-status-in-use{background:#3c3322;color:#f0ce8b;border-color:#76603a}.asset-status-transit{background:#233447;color:#add4fa;border-color:#466580}.asset-card-top{align-items:center;gap:8px}.asset-card-top .asset-status-badge{margin-left:auto}
