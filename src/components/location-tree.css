@@ -1,0 +1,31 @@
+/* Location explorer: Fluent 2 tree (medium density) inside the expanded sidebar. */
+.location-tree{list-style:none;margin:0;padding:2px 4px 8px}
+.loc-node{margin:0;padding:0}
+.loc-row{--indent:calc((var(--loc-level) - 1) * 16px);position:relative;display:flex;align-items:center;gap:6px;min-height:36px;padding:4px 8px 4px calc(4px + var(--indent));border-radius:var(--radius-md,4px);color:var(--fg-2,#d6d6d6);cursor:pointer;user-select:none;outline:none;transition:background-color var(--dur-faster,100ms) var(--ease,ease)}
+.loc-row:hover{background:var(--bg-subtle-hover,#383838);color:var(--fg-1,#fff)}
+.loc-row:active{background:var(--bg-subtle-pressed,#2e2e2e)}
+.loc-row:focus-visible{outline:2px solid var(--focus-stroke,#fff);outline-offset:-2px}
+.loc-node.selected>.loc-row{background:var(--bg-subtle-selected,#333);color:var(--fg-1,#fff)}
+.loc-node.selected>.loc-row::before{content:"";position:absolute;left:0;top:50%;width:3px;height:16px;margin-top:-8px;border-radius:2px;background:var(--brand-fg,#4cc8a0)}
+.loc-node.selected>.loc-row .loc-label{font-weight:600}
+.loc-disclosure,.loc-disclosure-spacer{flex:none;width:24px;height:24px}
+.loc-disclosure{display:grid;place-items:center;border-radius:var(--radius-sm,2px);color:var(--fg-3,#adadad)}
+.loc-disclosure:hover{background:var(--bg-subtle-hover-2,#474747);color:var(--fg-1,#fff)}
+.loc-disclosure svg{transition:transform var(--dur-fast,150ms) var(--ease,ease)}
+.loc-row[aria-expanded="true"] .loc-disclosure svg{transform:rotate(90deg)}
+.loc-icon{flex:none;color:var(--fg-3,#adadad)}
+.loc-node[data-kind="room"]>.loc-row .loc-icon,.loc-node.selected>.loc-row .loc-icon{color:var(--brand-fg,#4cc8a0)}
+.loc-text{display:grid;min-width:0;flex:1;line-height:1.25}
+.loc-label{font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.loc-node[data-kind="room"]>.loc-row .loc-label{font-weight:600;font-size:14px}
+.loc-meta{font-size:11px;color:var(--fg-3,#adadad);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.loc-node[data-kind="room"]>.loc-row .loc-meta{display:none}
+.loc-count{flex:none;min-width:22px;height:20px;padding:0 6px;display:grid;place-items:center;border-radius:var(--radius-circular,999px);background:var(--bg-3,#3d3d3d);color:var(--fg-2,#d6d6d6);font-size:11px;font-weight:600;font-variant-numeric:tabular-nums}
+.loc-status{flex:none;width:8px;height:8px;border-radius:50%;margin-right:2px;background:var(--fg-4,#999)}
+.loc-status.available{background:var(--status-success,#54b054)}
+.loc-status.in-use{background:var(--status-warning,#f7b24a)}
+.loc-status.transit{background:var(--status-info,#6cb8f6)}
+.loc-note{list-style:none;margin:8px 8px 0;font-size:11px;line-height:1.45;color:var(--fg-3,#adadad)}
+.loc-note.warning{color:var(--status-warning-fg,#f7c87a)}
+@media(pointer:coarse){.loc-row{min-height:44px}}
+@media(prefers-reduced-motion:reduce){.loc-row,.loc-disclosure svg{transition:none}}

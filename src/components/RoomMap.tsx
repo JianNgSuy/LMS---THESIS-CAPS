@@ -18,7 +18,10 @@ import './room-map.css'
 
 
 
-interface Props { room: LaboratoryRoom; role: Role; assets: Asset[]; onInspect: (asset: Asset) => void }
+/** A one-off request from the location explorer, handled with the map's own selection behavior. */
+export interface LocationRequest { seq: number; room: LaboratoryRoom; kind: 'shelf' | 'asset'; id: string }
+export interface MapSelection { shelfId: string | null; assetId: string | null }
+interface Props { room: LaboratoryRoom; role: Role; assets: Asset[]; onInspect: (asset: Asset) => void; request?: LocationRequest | null; onSelectionChange?: (selection: MapSelection) => void; onSnapshot?: (room: LaboratoryRoom, snapshot: TrackingSnapshot | (Omit<TrackingSnapshot, 'layout'> & { layout: RoomLayout | null })) => void }
 
 const timeText = (value?: string) => value ? new Date(value).toLocaleString('en-PH', { dateStyle: 'short', timeStyle: 'medium', hour12: false }) : 'No sample'
 
@@ -26,7 +29,7 @@ const errorText = (error: unknown) => error instanceof Error ? error.message : '
 
 
 
-export function RoomMap({ room, role, assets, onInspect }: Props) {
+export function RoomMap({ room, role, assets, onInspect, request, onSelectionChange, onSnapshot }: Props) {
 
   const [snapshot, setSnapshot] = useState<TrackingSnapshot>({ layout: exampleLayout(room), tags: [], positions: [] })
 
@@ -47,6 +50,7 @@ export function RoomMap({ room, role, assets, onInspect }: Props) {
   const [demoSource, setDemoSource] = useState({ assets, layout: snapshot.layout, startedAt: Date.now() })
 
   const refreshRef = useRef<() => Promise<void>>(async () => {})
+  const onSnapshotRef = useRef(onSnapshot); onSnapshotRef.current = onSnapshot
 
   useEffect(() => {
 
@@ -62,7 +66,7 @@ export function RoomMap({ room, role, assets, onInspect }: Props) {
 
         const next = await service.tracking(room)
 
-        if (active) { setSnapshot({ ...next, layout: next.layout ?? exampleLayout(room) }); setError('') }
+        if (active) { setSnapshot({ ...next, layout: next.layout ?? exampleLayout(room) }); setError(''); onSnapshotRef.current?.(room, next) }
 
       } catch (cause) { if (active) setError(errorText(cause)) }
 
@@ -148,6 +152,19 @@ export function RoomMap({ room, role, assets, onInspect }: Props) {
 
   function chooseTag(t: TagBinding) { setSelectedTag(t.tagId); if (!shelfPopupOpen) setSelectedShelf(shelfAt(layout, positions.find(p => p.tagId === t.tagId))?.id ?? t.shelfId) }
   function openShelf(id: string, trigger?: HTMLElement | SVGElement) { shelfTriggerRef.current = trigger ?? document.activeElement as HTMLElement; setSelectedShelf(id); setShelfPopupOpen(true) }
+
+  const handledRequest = useRef(0)
+  useEffect(() => {
+    if (!request || request.room !== room || loading || handledRequest.current === request.seq) return
+    handledRequest.current = request.seq
+    if (request.kind === 'shelf') { if (layout.shelves.some(s => s.id === request.id)) openShelf(request.id); return }
+    const tag = tags.find(t => t.assetId === request.id)
+    if (tag) chooseTag(tag)
+    else { const asset = assets.find(a => a.id === request.id); if (asset) onInspect(asset) }
+  })
+  const onSelectionRef = useRef(onSelectionChange); onSelectionRef.current = onSelectionChange
+  const selectedAssetId = active?.assetId ?? null
+  useEffect(() => { onSelectionRef.current?.({ shelfId: selectedShelf, assetId: selectedAssetId }) }, [selectedShelf, selectedAssetId])
 
   function toggleSimulation() { setDemoSource({ assets, layout: snapshot.layout, startedAt: Date.now() }); setDemoBindings({}); setSimulation(!simulation); setTick(0); setPaused(false); setTrails({}); setSelectedTag(null); setSelectedShelf(null); setShelfPopupOpen(false); setNotice('') }
 
