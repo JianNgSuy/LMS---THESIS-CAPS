@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Activity, ArrowLeftRight, ArrowRight, ArrowUpRight, Boxes, CalendarDays, CheckCircle2, ChevronRight, ClipboardCheck, Clock3, Download, Eye, FileText, FlaskConical, GraduationCap, Grid2X2, LayoutDashboard, List, LoaderCircle, LockKeyhole, LogOut, MapPin, PanelLeft, Radio, Plus, RotateCcw, Search, ShieldCheck, Trash2, Wrench, X, type LucideIcon } from 'lucide-react'
+import { Activity, ArrowLeftRight, ArrowRight, ArrowUpRight, Boxes, CalendarDays, CheckCircle2, ChevronRight, ClipboardCheck, Clock3, Download, Eye, FileText, FlaskConical, GraduationCap, Grid2X2, LayoutDashboard, List, ListTree, LoaderCircle, LockKeyhole, LogOut, MapPin, PanelLeft, Radio, Plus, RotateCcw, Search, ShieldCheck, Trash2, Wrench, X, type LucideIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -8,7 +8,8 @@ import { UrgentPanel } from '@/components/UrgentPanel'
 import { AssetStatusBadge } from '@/components/AssetStatusBadge'
 import { WorkflowDialogs, type Workflow } from '@/components/WorkflowDialogs'
 import { TechnicianLogin } from '@/components/TechnicianLogin'
-import { RoomMap } from '@/components/RoomMap'
+import { RoomMap, type LocationRequest, type MapSelection } from '@/components/RoomMap'
+import { LocationTree, type RoomLocations, type TreeSelection } from '@/components/LocationTree'
 import { closeLabSession, getLabSession, hasTechnicianAccess, isLabSessionClosePending, leaveTechnicianMode, onAccessError, service, signInTechnician } from '@/lib/service'
 import { LABORATORIES, REPORT_COLUMNS, calendarDaysUntil, lifecycleFlags, localDateISO, parseLocalDate, type Asset, type LaboratoryRoom, type Role, type Usage, type TechnicianUsage, type ReportRow } from '@/lib/domain'
 
@@ -67,6 +68,10 @@ export default function App() {
   const [term, setTerm] = useState('custom')
   const [from, setFrom] = useState(() => { const d = new Date(); d.setDate(d.getDate() - 90); return localDateISO(d) })
   const [to, setTo] = useState(localDateISO())
+  const [locations, setLocations] = useState<Partial<Record<LaboratoryRoom, RoomLocations>>>({})
+  const [locationRequest, setLocationRequest] = useState<LocationRequest | null>(null)
+  const [mapSelection, setMapSelection] = useState<MapSelection>({ shelfId: null, assetId: null })
+  const requestSeq = useRef(0)
   const assets = allAssets.filter(asset => asset.room === selectedRoom)
   const canEdit = role === 'technician'
   const canReport = role !== 'student'
@@ -139,6 +144,15 @@ export default function App() {
     refresh().catch(e => { if (active && generation === accessGeneration.current) setLoadError(e instanceof Error ? e.message : 'Unable to load laboratory records.') }).finally(() => { if (active && generation === accessGeneration.current) setLoading(false) })
     return () => { active = false }
   }, [role, refresh, sessionStatus])
+  useEffect(() => {
+    if (sessionStatus !== 'unlocked') { setLocations({}); return }
+    let active = true
+    const generation = accessGeneration.current
+    for (const room of LABORATORIES) service.tracking(room)
+      .then(next => { if (active && generation === accessGeneration.current) storeLocations(room, next) })
+      .catch(() => { if (active && generation === accessGeneration.current) setLocations(prev => prev[room] && !prev[room]?.unavailable ? prev : { ...prev, [room]: { layout: null, tags: [], unavailable: true } }) })
+    return () => { active = false }
+  }, [sessionStatus, role, revision])
   useEffect(() => { if (!toast) return; const id = setTimeout(() => setToast(null), 4500); return () => clearTimeout(id) }, [toast])
   useEffect(() => { const id = setInterval(() => setToday(localDateISO()), 60000); return () => clearInterval(id) }, [])
   useEffect(() => {
@@ -171,10 +185,37 @@ export default function App() {
     catch { setSessionMessage('Unable to close the server session. Retry closing it before leaving this browser.') }
     finally { setClosingSession(false) }
   }
+  /** Keeps the explorer in step with the map's snapshots without re-rendering on identical polls. */
+  const storeLocations = useCallback((room: LaboratoryRoom, next: RoomLocations) => {
+    setLocations(prev => {
+      const current = prev[room]
+      if (current && !current.unavailable && JSON.stringify(current.layout) === JSON.stringify(next.layout) && JSON.stringify(current.tags) === JSON.stringify(next.tags)) return prev
+      return { ...prev, [room]: { layout: next.layout, tags: next.tags } }
+    })
+  }, [])
+  const overlayNav = () => window.matchMedia('(max-width: 1199px)').matches
+  function requestLocation(room: LaboratoryRoom, kind: LocationRequest['kind'], id: string) {
+    if (room !== selectedRoom) selectRoom(room)
+    if (page !== 'map') navigate('map'); else if (overlayNav()) setNavExpanded(false)
+    setLocationRequest({ seq: ++requestSeq.current, room, kind, id })
+  }
+  function selectTreeAsset(room: LaboratoryRoom, asset: Asset) {
+    const placed = locations[room]?.tags.some(t => t.assetId === asset.id)
+    if (placed) { requestLocation(room, 'asset', asset.id); return }
+    // Equipment without a tag has no map position: use the existing details view.
+    if (room !== selectedRoom) selectRoom(room)
+    if (overlayNav()) setNavExpanded(false)
+    setWorkflow({ type: 'details', asset })
+  }
+  const detailsAsset = workflow?.type === 'details' ? workflow.asset : undefined
+  const treeSelection: TreeSelection = page === 'map' && mapSelection.assetId ? { kind: 'asset', room: selectedRoom, assetId: mapSelection.assetId }
+    : page === 'map' && mapSelection.shelfId ? { kind: 'shelf', room: selectedRoom, shelfId: mapSelection.shelfId }
+    : detailsAsset ? { kind: 'asset', room: detailsAsset.room, assetId: detailsAsset.id }
+    : { kind: 'room', room: selectedRoom }
   function selectRoom(room: LaboratoryRoom) {
     setSelectedRoom(room); setWorkflow(null); setQuery(''); setFilter('All equipment'); setReportRows([]); setToast(null)
   }
-  function navigate(next: Page) { setPage(next); setQuery(''); setFilter('All equipment'); if (window.matchMedia('(max-width: 800px)').matches) setNavExpanded(false) }
+  function navigate(next: Page) { setPage(next); setQuery(''); setFilter('All equipment'); if (overlayNav()) setNavExpanded(false) }
   async function success(message: string) { await refresh(); setWorkflow(null); setToast({ text: message }) }
   async function retryRecords() {
     const generation = accessGeneration.current
@@ -233,6 +274,9 @@ export default function App() {
     <aside className={`sidebar no-print ${navExpanded ? 'expanded' : 'collapsed'}`} aria-label="Workspace sidebar">
       <button className="sidebar-toggle" aria-label={navExpanded ? 'Collapse navigation' : 'Expand navigation'} aria-expanded={navExpanded} aria-controls="workspace-navigation" title={navExpanded ? 'Collapse navigation' : 'Expand navigation'} onClick={() => setNavExpanded(value => !value)}><PanelLeft size={20} /><span className="nav-label">Workspace</span></button>
       <nav id="workspace-navigation" aria-label="Main navigation">{nav.map(item => <button key={item.id} title={item.name} aria-label={item.name} className={`nav-item ${page === item.id ? 'active' : ''}`} onClick={() => navigate(item.id)} aria-current={page === item.id ? 'page' : undefined}><item.icon size={20} strokeWidth={1.65} /><span className="nav-label">{item.name}</span>{item.id === 'maintenance' && flagged.length > 0 && <span className="nav-count">{flagged.length}</span>}</button>)}</nav>
+      {navExpanded
+        ? <section className="sidebar-locations" aria-labelledby="locations-heading"><h2 id="locations-heading" className="sidebar-section-title">Locations</h2><LocationTree rooms={LABORATORIES} assets={allAssets} locations={locations} selection={treeSelection} onSelectRoom={room => { if (room !== selectedRoom) selectRoom(room) }} onSelectShelf={(room, shelf) => requestLocation(room, 'shelf', shelf.id)} onSelectAsset={selectTreeAsset} /></section>
+        : <button className="nav-item sidebar-locations-entry" title="Locations" aria-label="Show locations" aria-expanded={false} onClick={() => setNavExpanded(true)}><ListTree size={20} strokeWidth={1.65} /></button>}
       <div className="sidebar-bottom"><div className="profile-row" title={`${roleLabels[role]} workspace · ${selectedRoom}`}><div className="profile-icon"><RoleIcon size={19} /></div><div className="profile-label"><div className="profile-name">{roleLabels[role]} workspace</div><div className="profile-meta">{role === 'auditor' ? 'Read-only compliance preview' : role === 'student' ? `${selectedRoom} · Student terminal` : `${selectedRoom} · Signed in`}</div></div></div><button className="session-action" title="Close lab session" aria-label="Close lab session" onClick={() => { void closeSession() }} disabled={closingSession}><LogOut size={19} /><span className="nav-label">Close lab session</span></button></div>
     </aside>
     <div className="workspace"><header className="topbar no-print"><div className="header-context flex items-center gap-3"><div className="breadcrumb"><span>Workspace</span><ChevronRight size={12} /><strong>{pages.find(p => p.id === page)?.name}</strong></div></div><div className="header-controls"><div className="room-switch"><label htmlFor="laboratory-room">Room</label><select id="laboratory-room" className="native-select" value={selectedRoom} onChange={e => selectRoom(e.target.value as LaboratoryRoom)}>{LABORATORIES.map(room => <option key={room} value={room}>{room} · Laboratory Equipment Room</option>)}</select></div><div className="role-switch"><span className="role-label">Preview as</span><div className="role-buttons" role="group" aria-label="Role switcher">{(['student', 'technician', 'auditor'] as Role[]).map(r => { const Icon = roleIcons[r]; return <button key={r} title={roleDescriptions[r]} className={`role-button ${role === r ? 'selected' : ''}`} aria-pressed={role === r} onClick={() => switchRole(r)}><Icon size={13} />{roleLabels[r]}</button> })}</div></div></div></header>
@@ -241,7 +285,7 @@ export default function App() {
         {loading ? <div className="loading"><RotateCcw size={16} className="animate-spin" /> Loading laboratory records…</div> : loadError ? <div className="empty-state" role="alert"><h3>Unable to load records</h3><p>{loadError}</p><Button variant="outline" onClick={() => { void retryRecords() }}>Try again</Button></div> : <>
           {page === 'dashboard' && <div className="stats-grid"><Stat title="Total equipment" value={assets.length} footer="Serialized laboratory instruments" icon={Boxes} /><Stat title="Available for use" value={available.length} footer="Ready for your next session" icon={CheckCircle2} accent="green" /><Stat title="Currently in use" value={inUse.length} footer="Active equipment checkouts" icon={ArrowLeftRight} /><Stat title={role === 'student' ? 'Out for calibration' : 'Needs attention'} value={role === 'student' ? inTransit.length : flagged.length} footer={role === 'student' ? 'Expected return dates tracked' : 'Calibration & lifecycle review'} icon={Wrench} accent="amber" /></div>}
           {(page === 'dashboard' || page === 'maintenance') && canReport && flagged.length > 0 && <div className="maintenance-banner"><div className="flex items-center gap-3"><div className="banner-icon"><Wrench size={17} strokeWidth={1.7} /></div><div><div className="text-[12px] font-semibold text-[#6d754b]">Lifecycle & maintenance alerts</div><div className="banner-text">{calibrationCount} calibration due · {replacementCount} replacement recommended · {inTransit.length} out for calibration</div></div></div>{page !== 'maintenance' && <Button variant="ghost" className="h-8 shrink-0 text-[10px] text-[#81894d]" onClick={() => navigate('maintenance')}>Review alerts <ArrowRight size={13} /></Button>}</div>}
-          {page === 'map' ? <RoomMap key={selectedRoom + role} room={selectedRoom} role={role} assets={assets} onInspect={asset => setWorkflow({ type: 'details', asset })} /> : page === 'reports' && canReport ? <>
+          {page === 'map' ? <RoomMap key={selectedRoom + role} room={selectedRoom} role={role} assets={assets} onInspect={asset => setWorkflow({ type: 'details', asset })} request={locationRequest} onSelectionChange={setMapSelection} onSnapshot={storeLocations} /> : page === 'reports' && canReport ? <>
             <div className="report-controls"><div><label htmlFor="report-term">Reporting period</label><select id="report-term" className="native-select" value={term} onChange={e => selectTerm(e.target.value)}><option value="custom">Custom date range</option><option value="t1">Term 1 · AY 2026–2027</option><option value="t2">Term 2 · AY 2026–2027</option><option value="t3">Term 3 · AY 2026–2027</option></select></div><div><label htmlFor="report-from">From</label><Input id="report-from" type="date" value={from} onChange={e => { setTerm('custom'); setFrom(e.target.value) }} /></div><div><label htmlFor="report-to">To</label><Input id="report-to" type="date" value={to} onChange={e => { setTerm('custom'); setTo(e.target.value) }} /></div><span className="report-stamp"><ShieldCheck size={14} /> Five-column format</span><p className="col-span-full m-0 text-[9px] text-[#96a196]">Term presets use a sample academic calendar. Use a custom date range for your official term dates.</p></div>
             <div className="section-heading"><div><h2>Utilization report</h2><p>{reportRows.length} equipment records · Categorized hours for the selected period</p></div><div className="report-actions"><Button variant="outline" onClick={() => { void downloadReport('csv') }} disabled={reportLoading || !!reportError || !!exportingReport}>{exportingReport === 'csv' ? <LoaderCircle size={13} className="animate-spin" /> : <Download size={13} />} Export CSV</Button><Button onClick={() => { void downloadReport('pdf') }} disabled={reportLoading || !!reportError || !!exportingReport}>{exportingReport === 'pdf' ? <LoaderCircle size={13} className="animate-spin" /> : <FileText size={13} />} Export PDF</Button></div></div>
             <div className="print-only"><h1>Equipment Utilization Report</h1><p>De La Salle University · Laboratory Management System · {selectedRoom}</p><p>Period: {from} to {to} · Generated {dateText(today)}</p></div>
