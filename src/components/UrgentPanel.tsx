@@ -32,7 +32,7 @@ export function UrgentPanel({ assets, room, today, onSelect, compact = false }: 
         <span className={`urgent-panel-icon ${urgent.length === 0 ? 'is-clear' : ''}`}>
           {urgent.length > 0 ? <AlertCircle size={17} aria-hidden="true" /> : <CheckCircle2 size={17} aria-hidden="true" />}
         </span>
-        <span className="urgent-panel-heading"><strong>Urgent attention</strong><span>{room} · Laboratory Equipment Room</span></span>
+        <span className="urgent-panel-heading"><strong>Urgent attention</strong><span>{room}</span></span>
         <span className="urgent-panel-count" aria-live="polite" aria-atomic="true">{urgent.length}<span className="sr-only"> urgent assets</span></span>
         <ToggleIcon size={16} className="urgent-panel-chevron" aria-hidden="true" />
       </button>

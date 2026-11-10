@@ -308,7 +308,7 @@ input[type="checkbox"]{accent-color:var(--brand-bg);min-height:0}
 .shelf-popup-footer{border-color:var(--stroke-2)}
 .shelf-popup-footer [data-slot="button"]{min-height:32px;font-size:14px}
 .shelf-editor-list fieldset{border-color:var(--stroke-2);border-radius:var(--radius-md)}
-.shelf-editor-list legend{font:600 12px var(--font-mono);color:var(--brand-fg)}
+.shelf-editor-list legend{font:600 12px var(--font-ui);color:var(--brand-fg)}
 
 /* ---------- Responsive: below 1200px the drawer overlays instead of pushing ---------- */
 @media(max-width:1199px){
@@ -331,5 +331,46 @@ input[type="checkbox"]{accent-color:var(--brand-bg);min-height:0}
   .role-button,.filter-tab,.toast-message>button{min-width:0}
 }
 @keyframes fluent-fade{from{opacity:0}to{opacity:1}}
-@media(prefers-reduced-motion:reduce){*{transition-duration:0s!important;animation-duration:0s!important}}
+/* ---------- Quick refresh: hierarchy, radii, feedback motion ---------- */
+:root{--ease-out:cubic-bezier(.16,1,.3,1);--ease-in-out:cubic-bezier(.65,0,.35,1)}
+/* Stats: one number per card, no decorative icon; tone carries the accent. */
+.stat-card{padding:16px 18px}
+.stat-value{font-size:32px;line-height:40px;font-variant-numeric:tabular-nums}
+.stat-card.good .stat-value{color:var(--brand-fg)}
+.stat-card.warn .stat-value{color:var(--status-warning-fg)}
+/* Group by spacing instead of extra rules. */
+.page-heading{margin-bottom:24px}.page-heading h1{text-wrap:balance}.page-heading p{color:var(--fg-3);text-wrap:pretty}
+.section-heading{margin-top:8px}.section-heading h2{text-wrap:balance}
+.stats-grid{margin-bottom:32px}
+/* Nested radius: inner = outer (8px) - padding, floored at the small radius. */
+.asset-visual{border-radius:var(--radius-sm)}
+/* Readable secondary text */
+.table-condition{font-size:12px;color:var(--fg-2)}
+.asset-model,.asset-meta,.table-model,.stat-title,.footer-note{color:var(--fg-3)}
+/* Press feedback: scale to .97 while held, no tween while pressed. */
+[data-slot="button"],.filter-tab,.role-button,.nav-item,.view-toggle button{transition:background-color var(--dur-faster) var(--ease),border-color var(--dur-faster) var(--ease),color var(--dur-faster) var(--ease),transform 160ms var(--ease-out)}
+[data-slot="button"]:active:not(:disabled),.filter-tab:active,.role-button:active,.view-toggle button:active{transform:scale(.97);transition-duration:0s}
+/* Entrances: ease-out, rows staggered 30ms. */
+@keyframes refresh-rise{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.asset-card,.data-table tbody tr{animation:refresh-rise 240ms var(--ease-out) both;animation-delay:calc(min(var(--i,0),12) * 30ms)}
+/* Loading skeleton matches the card grid so content doesn't jump. */
+.skeleton-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:14px}
+.skeleton-card{height:300px;border-radius:var(--radius-xl);background:linear-gradient(90deg,var(--bg-1) 0%,var(--bg-3) 50%,var(--bg-1) 100%) 0 0/200% 100%;border:1px solid var(--stroke-card);animation:refresh-shimmer 1.2s linear infinite}
+@keyframes refresh-shimmer{to{background-position:-200% 0}}
+/* Dialogs start at .95 and exit 20% faster than they enter. */
+@keyframes refresh-pop-in{from{opacity:0;scale:.95}to{opacity:1;scale:1}}
+@keyframes refresh-pop-out{from{opacity:1;scale:1}to{opacity:0;scale:.95}}
+[data-slot="dialog-content"][data-state="open"]{animation:refresh-pop-in 200ms var(--ease-out)}
+[data-slot="dialog-content"][data-state="closed"]{animation:refresh-pop-out 160ms var(--ease-in-out)}
+[data-slot="dialog-overlay"][data-state="open"]{animation:fluent-fade 200ms var(--ease-out)}
+[data-slot="dialog-overlay"][data-state="closed"]{animation:fluent-fade 160ms var(--ease-in-out) reverse}
+/* Toast enters with ease-out; success icon pulses once to confirm. */
+@keyframes refresh-toast-in{from{opacity:0;transform:translateY(-8px) scale(.97)}to{opacity:1;transform:none}}
+@keyframes refresh-pulse{0%{transform:scale(1)}40%{transform:scale(1.25)}100%{transform:scale(1)}}
+.toast-message{animation:refresh-toast-in 220ms var(--ease-out)}
+.toast-icon-success{animation:refresh-pulse 420ms var(--ease-in-out) 160ms}
+
+@media(prefers-reduced-motion:reduce){*{transition-duration:0s!important;animation-duration:0s!important;animation-delay:0s!important}}
 @media print{body{font-size:12px}.data-table-wrap,.stat-card{box-shadow:none}}
+/* Room names are short now that the redundant suffix is gone. */
+@media(min-width:481px){.room-switch select.native-select{width:120px}}
