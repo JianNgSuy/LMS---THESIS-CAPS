@@ -92,7 +92,9 @@ export function leaveTechnicianMode(): Promise<void> {
 export async function signInTechnician(username: string, password: string): Promise<LabSession> {
   await signOutPending
   const generation = ++authGeneration
-  const email = username.trim().toLowerCase() === 'technician' ? 'technician@lms.invalid' : username.trim()
+  // Technician usernames map to their Supabase Auth alias (username@lms.invalid); a full email is used as entered.
+  const name = username.trim().toLowerCase()
+  const email = !name || name.includes('@') ? name : `${name}@lms.invalid`
   if (!email || !password) throw new Error('Enter your technician username and password.')
   const client = supabaseAuth()
   const { data, error } = await client.auth.signInWithPassword({ email, password })

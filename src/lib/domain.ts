@@ -40,6 +40,19 @@ export interface BorrowerLink { usageId: string; borrowerId: string }
 export const CATEGORIES: Category[] = ['Instructional', 'Thesis/Research', 'Others']
 export const CONDITIONS: Condition[] = ['Serviceable / Good', 'Minor Wear', 'Needs Repair']
 export const ASSET_STATUSES: AssetStatus[] = ['Available', 'In Use', 'In Transit / Out for Calibration']
+/** Allowance over the elapsed checkout time: one 0.25 h input step, which also absorbs small clock differences. */
+export const RETURN_HOURS_GRACE = 0.25
+
+/** Utilized hours cannot exceed the wall-clock time the equipment was out, plus the grace allowance. */
+export function maxReturnHours(checkedOutAt: string, returnedAt: Date = new Date()): number {
+  const elapsed = (returnedAt.getTime() - new Date(checkedOutAt).getTime()) / 3_600_000
+  return Math.max(0, Math.floor((elapsed + RETURN_HOURS_GRACE) * 100) / 100)
+}
+
+export function returnHoursLimitMessage(limit: number): string {
+  return `Utilized hours cannot exceed the time since checkout (at most ${limit} h).`
+}
+
 export const REPORT_COLUMNS = ['Unit', 'Date Purchased', 'Hours Utilized', 'Remarks', 'Condition'] as const
 export type ReportRow = Record<(typeof REPORT_COLUMNS)[number], string>
 export type CategoryTotals = Record<Category, number> & { total: number }

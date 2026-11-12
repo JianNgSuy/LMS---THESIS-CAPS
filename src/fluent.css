@@ -222,7 +222,7 @@ input[type="checkbox"]{accent-color:var(--brand-bg);min-height:0}
 .login-card h1{color:var(--fg-1);font-weight:600}
 .login-mark{border-radius:var(--radius-lg);background:var(--brand-tint);color:var(--brand-fg)}
 .login-eyebrow,.login-intro,.login-message,.login-footer,.session-working{color:var(--fg-3)}
-.login-message,.temporary-access{background:var(--bg-2);border-color:var(--stroke-2);border-radius:var(--radius-md);color:var(--fg-2)}
+.login-message{background:var(--bg-2);border-color:var(--stroke-2);border-radius:var(--radius-md);color:var(--fg-2)}
 .login-submit{background:var(--brand-bg)!important}
 .login-submit:hover{background:var(--brand-bg-hover)!important}
 

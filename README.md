@@ -15,7 +15,7 @@ The connected application supports:
 - Blank photo frames and technician upload/change/remove actions. Photos preserve their proportions during normalization and fill the frame with a centered cover fit.
 - A collapsible corner panel for overdue calibration returns, repair needs, and calibration-due equipment awaiting servicing. Borrowing deadlines are outside the current scope.
 - Three-action checkout: select Quick checkout, enter **Student ID** in the autofocused field, and select a usage category to confirm. Enter confirms Instructional use.
-- Returns with categorized hours, physical condition, remarks, and permanent usage history.
+- Returns with categorized hours, physical condition, remarks, and permanent usage history. Recorded hours cannot exceed the time since checkout plus a 0.25 h allowance; the return form shows the limit.
 - Calendar-based three-year calibration/five-year replacement flags, calibration transit dates, expected-return countdowns, and calibration completion.
 - SQL-aggregated utilization reports with exactly **Unit**, **Date Purchased**, **Hours Utilized**, **Remarks**, and **Condition**. Node generates CSV with `csv-stringify` and PDF with `pdfmake`.
 
@@ -23,11 +23,7 @@ Operational records and equipment photos persist in Supabase and are shared acro
 
 ## Technician and student access
 
-A technician must sign in before the browser can access equipment or accept student transactions. The temporary authorized test account is:
-
-| Username | Password | Supabase Auth alias |
-| --- | --- | --- |
-| `technician` | `technician` | `technician@lms.invalid` |
+A technician must sign in before the browser can access equipment or accept student transactions. Technician accounts are provisioned in Supabase Auth (see the [database deployment notes](supabase/README.md)). A username without `@` signs in as `username@lms.invalid`; a full email address is used as entered. Credentials are never shown in the app or stored in this repository.
 
 Supabase verifies the password; frontend code does not compare it against a hardcoded credential. The Auth account must also have the separately provisioned database technician role. The equipment seed does not create accounts.
 

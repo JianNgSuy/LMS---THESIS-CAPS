@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { MAX_ASSET_PHOTO_DATA_URL_LENGTH, REPORT_COLUMNS, buildReportRows, categoryTotals, inclusiveDateRange, lifecycleFlags, localDateISO, parseLocalDate, reportToCsv, type Asset, type LaboratoryRoom, type Usage } from './domain'
+import { MAX_ASSET_PHOTO_DATA_URL_LENGTH, REPORT_COLUMNS, buildReportRows, categoryTotals, inclusiveDateRange, lifecycleFlags, localDateISO, maxReturnHours, parseLocalDate, reportToCsv, type Asset, type LaboratoryRoom, type Usage } from './domain'
 import { MockService } from './mock-service'
 import { createSeed } from './seed'
 
@@ -65,10 +65,12 @@ describe('mock API role boundaries and state transitions', () => {
   })
 
   it('records checkout, rejects double borrowing, and adds categorized hours on return', async () => {
-    const service = new MockService(false, () => now)
+    let clock = now
+    const service = new MockService(false, () => clock)
     const available = (await service.listAssets('student')).find((entry) => entry.status === 'Available')!
     const initial = categoryTotals((await service.listHistory('student', available.id)))
     await service.checkout('student', { assetId: available.id, borrowerId: 'PRIVATE-123', category: 'Thesis/Research' })
+    clock = new Date(now.getTime() + 3 * 3_600_000)
     expect((await service.listAssets('student')).find((entry) => entry.id === available.id)?.status).toBe('In Use')
     await expect(service.checkout('student', { assetId: available.id, borrowerId: 'SECOND', category: 'Others' })).rejects.toThrow('Only available')
     await service.returnAsset('student', { assetId: available.id, hours: 2.75, condition: 'Minor Wear', remarks: 'Probe jacket has minor wear.' })
@@ -76,7 +78,7 @@ describe('mock API role boundaries and state transitions', () => {
     expect(JSON.stringify(history)).not.toContain('PRIVATE-123')
     expect(categoryTotals(history)['Thesis/Research']).toBe(initial['Thesis/Research'] + 2.75)
     expect((await service.listAssets('student')).find((entry) => entry.id === available.id)?.status).toBe('Available')
-    expect((await service.listHistory('technician', available.id)).at(-1)).toMatchObject({ borrowerId: 'PRIVATE-123', checkedOutAt: now.toISOString(), returnedAt: now.toISOString() })
+    expect((await service.listHistory('technician', available.id)).at(-1)).toMatchObject({ borrowerId: 'PRIVATE-123', checkedOutAt: now.toISOString(), returnedAt: clock.toISOString() })
   })
 
   it('rejects unauthorized writes and report access before changing state', async () => {
@@ -87,6 +89,21 @@ describe('mock API role boundaries and state transitions', () => {
     await expect(service.deleteAsset('auditor', assets[0].id)).rejects.toThrow('role')
     await expect(service.reports('student', '2026-10-01', '2026-10-14')).rejects.toThrow('role')
     expect(await service.listAssets('auditor')).toEqual(assets)
+  })
+
+  it('caps returned hours at the time since checkout plus the 0.25 h allowance (TC-18)', async () => {
+    expect(maxReturnHours(now.toISOString(), now)).toBe(0.25)
+    expect(maxReturnHours(now.toISOString(), new Date(now.getTime() + 2 * 3_600_000))).toBe(2.25)
+    expect(maxReturnHours(now.toISOString(), new Date(now.getTime() - 3_600_000))).toBe(0)
+    let clock = now
+    const service = new MockService(false, () => clock)
+    const available = (await service.listAssets('student')).find((entry) => entry.status === 'Available')!
+    await service.checkout('student', { assetId: available.id, borrowerId: 'CAP-TEST', category: 'Instructional' })
+    clock = new Date(now.getTime() + 90 * 60_000)
+    await expect(service.returnAsset('student', { assetId: available.id, hours: 1_000_000, condition: 'Serviceable / Good', remarks: 'Too many hours.' })).rejects.toThrow('at most 1.75 h')
+    await expect(service.returnAsset('student', { assetId: available.id, hours: 1.76, condition: 'Serviceable / Good', remarks: 'Just over.' })).rejects.toThrow('cannot exceed')
+    await service.returnAsset('student', { assetId: available.id, hours: 1.75, condition: 'Serviceable / Good', remarks: 'Exactly at the limit.' })
+    expect((await service.listAssets('student')).find((entry) => entry.id === available.id)?.status).toBe('Available')
   })
 
   it('validates missing identities, positive finite hours and duplicate serialized equipment', async () => {

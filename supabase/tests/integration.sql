@@ -62,7 +62,15 @@ do $$ declare result jsonb; begin
     perform public.lms_return(current_setting('lms.test_token'), current_setting('lms.test_asset'), -1, 'Serviceable / Good', 'Invalid return.');
     raise exception 'QA: negative utilization was accepted';
   exception when invalid_parameter_value then null; end;
-  perform public.lms_return(current_setting('lms.test_token'), current_setting('lms.test_asset'), 2.75, 'Minor Wear', 'Returned after a synthetic test.');
+  begin
+    perform public.lms_return(current_setting('lms.test_token'), current_setting('lms.test_asset'), 1000000, 'Serviceable / Good', 'Hours beyond the checkout time.');
+    raise exception 'QA: hours beyond the time since checkout were accepted';
+  exception when invalid_parameter_value then null; end;
+  begin
+    perform public.lms_return(current_setting('lms.test_token'), current_setting('lms.test_asset'), 0.26, 'Serviceable / Good', 'Just over the allowance.');
+    raise exception 'QA: hours over the 0.25 h allowance were accepted';
+  exception when invalid_parameter_value then null; end;
+  perform public.lms_return(current_setting('lms.test_token'), current_setting('lms.test_asset'), 0.25, 'Minor Wear', 'Returned after a synthetic test.');
 end; $$;
 reset role;
 select set_config('request.jwt.claims', jsonb_build_object('sub', current_setting('lms.test_uid'), 'role', 'authenticated', 'session_id', current_setting('lms.test_session'))::text, true);
@@ -70,12 +78,12 @@ select set_config('request.jwt.claims', jsonb_build_object('sub', current_settin
 set local role authenticated;
 do $$ declare result jsonb; draft jsonb; report jsonb; row_data jsonb; today date := (now() at time zone 'Asia/Manila')::date; begin
   result := public.lms_technician_history(current_setting('lms.test_asset'));
-  if jsonb_array_length(result) <> 1 or result->0->>'borrowerId' <> 'SQL-STUDENT-ID' or (result->0->>'hours')::numeric <> 2.75 then raise exception 'QA: private linkage or returned utilization failed'; end if;
+  if jsonb_array_length(result) <> 1 or result->0->>'borrowerId' <> 'SQL-STUDENT-ID' or (result->0->>'hours')::numeric <> 0.25 then raise exception 'QA: private linkage or returned utilization failed'; end if;
   report := public.lms_reports(today, today, 'V313');
   select a into row_data from jsonb_array_elements(report) a where a->>'Unit' like '%' || current_setting('lms.test_asset') || '%';
   if row_data is null or (select count(*) from jsonb_object_keys(row_data)) <> 5
     or not row_data ?& array['Unit','Date Purchased','Hours Utilized','Remarks','Condition']
-    or row_data->>'Hours Utilized' not like '%Thesis/Research: 2.75 h%' then raise exception 'QA: inclusive five-column categorized report failed'; end if;
+    or row_data->>'Hours Utilized' not like '%Thesis/Research: 0.25 h%' then raise exception 'QA: inclusive five-column categorized report failed'; end if;
   if public.lms_reports(today, today, 'V302A')::text like '%' || current_setting('lms.test_asset') || '%' then raise exception 'QA: report room filter failed'; end if;
   begin
     perform public.lms_send_calibration(current_setting('lms.test_asset'), today, null);
