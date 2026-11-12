@@ -44,6 +44,11 @@ Report boundaries are inclusive local calendar dates in Asia/Manila. Removed equ
 
 `seed.sql` is an optional initial development seed containing the existing ten synthetic instruments, 30 returned sessions and two active sessions. It refuses to run against any existing inventory and never creates Auth accounts, technician roles or equipment photos. Its transaction rolls back on failure. Do not use reset/seed against a live laboratory project.
 
+### Module 7 changes (12 November 2026)
+
+- `migrations/20261112140000_return_hours_cap.sql` replaces only `private.lms_return`. A return may record at most the time since checkout plus 0.25 h; larger values fail with SQLSTATE 22023 and a message that states the limit. Signatures, grants and callers are unchanged. Applied and re-tested on the test project; apply it to production with `supabase db push` or the SQL editor.
+- `seed_module7_assets.sql` adds ten more instruments (V313-DMM-011 to V302A-SLD-020). It only inserts, skips any ID or serial that already exists, and is safe to run twice on the live project.
+
 Before migration application, take a project backup if there is pre-existing data. No destructive automatic down migration is included: dropping these tables would erase permanent utilization history. Roll back application changes by restoring the previous deployment; fix schema issues forward after diagnosis. For a disposable project only, the owner may recreate the project after preserving any data that matters.
 
 ## Daily lifecycle check

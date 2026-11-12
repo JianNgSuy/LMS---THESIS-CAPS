@@ -1,4 +1,4 @@
-import { ASSET_STATUSES, CATEGORIES, CONDITIONS, LABORATORIES, MAX_ASSET_PHOTO_DATA_URL_LENGTH, buildReportRows, inclusiveDateRange, lifecycleFlags, localDateISO, parseLocalDate, publicUsage, type Asset, type Category, type Condition, type LaboratoryRoom, type Role, type TechnicianUsage, type Usage } from './domain'
+import { ASSET_STATUSES, CATEGORIES, CONDITIONS, LABORATORIES, MAX_ASSET_PHOTO_DATA_URL_LENGTH, buildReportRows, inclusiveDateRange, lifecycleFlags, localDateISO, maxReturnHours, returnHoursLimitMessage, parseLocalDate, publicUsage, type Asset, type Category, type Condition, type LaboratoryRoom, type Role, type TechnicianUsage, type Usage } from './domain'
 import { createSeed, type DemoState } from './seed'
 
 const PUBLIC_STORAGE_KEY = 'v313-demo-state-v1'
@@ -119,6 +119,8 @@ export class MockService {
     if (!input.remarks.trim()) throw new Error('Condition remarks are required.')
     const usage = this.state.history.find((entry) => entry.assetId === asset.id && !entry.returnedAt)
     if (!usage) throw new Error('The active checkout record could not be found.')
+    const limit = maxReturnHours(usage.checkedOutAt, this.clock())
+    if (input.hours > limit) throw new Error(returnHoursLimitMessage(limit))
     usage.returnedAt = this.clock().toISOString()
     usage.hours = input.hours
     usage.condition = input.condition

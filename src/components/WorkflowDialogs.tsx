@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
 import { AlertTriangle, ArrowRight, Check, LoaderCircle, Package, Upload, X } from 'lucide-react'
-import { CATEGORIES, CONDITIONS, LABORATORIES, lifecycleFlags, localDateISO, parseLocalDate, type Asset, type Category, type Condition, type LaboratoryRoom, type Role, type TechnicianUsage, type Usage } from '../lib/domain'
+import { CATEGORIES, CONDITIONS, LABORATORIES, lifecycleFlags, localDateISO, maxReturnHours, parseLocalDate, returnHoursLimitMessage, type Asset, type Category, type Condition, type LaboratoryRoom, type Role, type TechnicianUsage, type Usage } from '../lib/domain'
 import { service } from '../lib/service'
 import { PHOTO_ACCEPT, normalizeEquipmentPhoto } from '../lib/photo'
 import { Button } from './ui/button'
@@ -153,6 +153,8 @@ function WorkflowDialog({ workflow, onClose, role, assets, history, onSuccess, d
     if (!asset) return
     const utilizedHours = Number(hours)
     if (!hours || !Number.isFinite(utilizedHours) || utilizedHours < 0.01) { setError('Enter at least 0.01 utilized hours.'); return }
+    const openUsage = history.find((entry) => entry.assetId === asset.id && !entry.returnedAt)
+    if (openUsage) { const limit = maxReturnHours(openUsage.checkedOutAt); if (utilizedHours > limit) { setError(returnHoursLimitMessage(limit)); return } }
     if (!remarks.trim()) { setError('Enter condition remarks for the return record.'); return }
     void perform(() => service.returnAsset(role, { assetId: asset.id, hours: utilizedHours, condition, remarks }), `${asset.id} returned. ${utilizedHours} utilized hours recorded.`)
   }
@@ -200,6 +202,7 @@ function WorkflowDialog({ workflow, onClose, role, assets, history, onSuccess, d
   const errorMessage = error ? <p id="workflow-error" className="form-error" role="alert"><AlertTriangle className="size-4 shrink-0" aria-hidden="true" />{error}</p> : null
   const assetHistory = asset ? history.filter((entry) => entry.assetId === asset.id).sort((a, b) => b.checkedOutAt.localeCompare(a.checkedOutAt)) : []
   const flags = asset ? lifecycleFlags(asset) : null
+  const openCheckout = asset?.status === 'In Use' ? assetHistory.find((entry) => !entry.returnedAt) : undefined
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open && !busyRef.current) onClose() }}>
@@ -236,7 +239,7 @@ function WorkflowDialog({ workflow, onClose, role, assets, history, onSuccess, d
 
           {workflow.type === 'return' && <form noValidate onSubmit={submitReturn} aria-describedby={error ? 'workflow-error' : undefined}>
             <div className="field-grid">
-              <div className="form-field"><Label htmlFor="return-hours">Total hours utilized</Label><Input id="return-hours" autoFocus type="number" inputMode="decimal" min="0.01" step="0.25" placeholder="e.g. 2.5" value={hours} onChange={(event) => setHours(event.target.value)} disabled={busy} required /></div>
+              <div className="form-field"><Label htmlFor="return-hours">Total hours utilized</Label><Input id="return-hours" autoFocus type="number" inputMode="decimal" min="0.01" step="0.25" placeholder="e.g. 2.5" value={hours} onChange={(event) => setHours(event.target.value)} disabled={busy} required />{openCheckout && <p className="field-hint">Out since {formatTimestamp(openCheckout.checkedOutAt)}. Up to {maxReturnHours(openCheckout.checkedOutAt)} h can be recorded.</p>}</div>
               <div className="form-field"><Label htmlFor="return-condition">Condition upon return</Label><select id="return-condition" className="native-select" value={condition} onChange={(event) => setCondition(event.target.value as Condition)} disabled={busy}>{CONDITIONS.map((value) => <option key={value}>{value}</option>)}</select></div>
             </div>
             <div className="form-field"><Label htmlFor="return-remarks">Condition remarks</Label><Textarea id="return-remarks" placeholder="Describe the condition after use…" value={remarks} onChange={(event) => setRemarks(event.target.value)} disabled={busy} required rows={3} /></div>
