@@ -1,7 +1,7 @@
 import { useId, useMemo, useState } from 'react'
-import { AlertCircle, ArrowUpRight, CheckCircle2, ChevronDown, ChevronUp } from 'lucide-react'
+import { AlertCircle, ArrowUpRight, CheckCircle2, ChevronDown, ChevronUp, ClipboardCheck, Wrench } from 'lucide-react'
 import { type Asset, type LaboratoryRoom } from '@/lib/domain'
-import { getUrgentAssets } from '@/lib/urgent'
+import { getUrgentAssets, urgencyClass, type UrgentAction } from '@/lib/urgent'
 import './urgent-panel.css'
 
 interface UrgentPanelProps {
@@ -9,10 +9,12 @@ interface UrgentPanelProps {
   room: LaboratoryRoom
   today: string
   onSelect: (asset: Asset) => void
+  /** Opens the workflow that resolves the item. Omitted for roles that cannot manage maintenance. */
+  onAction?: (asset: Asset, action: UrgentAction) => void
   compact?: boolean
 }
 
-export function UrgentPanel({ assets, room, today, onSelect, compact = false }: UrgentPanelProps) {
+export function UrgentPanel({ assets, room, today, onSelect, onAction, compact = false }: UrgentPanelProps) {
   const [expanded, setExpanded] = useState(() =>
     !compact && (typeof window === 'undefined' || !window.matchMedia('(max-width: 600px)').matches),
   )
@@ -41,15 +43,20 @@ export function UrgentPanel({ assets, room, today, onSelect, compact = false }: 
           <p className="urgent-panel-empty">No urgent equipment in this laboratory.</p>
         ) : (
           <ul className="urgent-panel-list">
-            {urgent.map(({ asset, reasons, priority }) => (
-              <li key={asset.id}>
+            {urgent.map(({ asset, reasons, priority, action }) => (
+              <li key={asset.id} className={`urgent-panel-entry ${urgencyClass[priority]}`}>
                 <button type="button" className="urgent-panel-item" onClick={() => onSelect(asset)} aria-label={`View ${asset.id}: ${reasons.join('; ')}`}>
                   <span className="urgent-panel-item-top"><span>{asset.id}</span><ArrowUpRight size={14} aria-hidden="true" /></span>
                   <strong className="urgent-panel-asset-name">{asset.name}</strong>
-                  <span className={`urgent-panel-reasons ${priority === 0 ? 'is-overdue' : ''}`}>
+                  <span className="urgent-panel-reasons">
                     {reasons.map(reason => <span key={reason}>{reason}</span>)}
                   </span>
                 </button>
+                {onAction && action && <button type="button" className="urgent-panel-action" onClick={() => onAction(asset, action)}>
+                  {action === 'calibration' ? <Wrench size={13} aria-hidden="true" /> : <ClipboardCheck size={13} aria-hidden="true" />}
+                  {action === 'calibration' ? 'Send for calibration' : 'Complete calibration'}
+                  <span className="sr-only"> for {asset.id}</span>
+                </button>}
               </li>
             ))}
           </ul>

@@ -1,0 +1,78 @@
+/* Usability study fixes (Nov 2026). Loaded last so it can refine the earlier layers. */
+
+/* --- Role switcher in the sidebar footer (moved from the top bar) --- */
+.sidebar .sidebar-role{padding:10px 8px 6px;border-top:1px solid var(--stroke-3)}
+.sidebar .sidebar-role-heading{display:flex;align-items:baseline;justify-content:space-between;gap:8px;padding:0 6px 8px;font-size:12px;font-weight:600;color:var(--fg-3);white-space:nowrap}
+.sidebar .sidebar-role-meta{min-width:0;overflow:hidden;text-overflow:ellipsis;font-weight:400;font-size:11px}
+.sidebar .sidebar-role-buttons{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:2px;padding:2px;background:var(--bg-1);border:1px solid var(--stroke-2);border-radius:var(--radius-md)}
+.sidebar .sidebar-role-button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;min-height:44px;padding:4px 2px;border:0;border-radius:var(--radius-sm)!important;background:transparent;color:var(--fg-2);font-size:11px;line-height:14px}
+.sidebar .sidebar-role-button:hover{background:var(--bg-1-hover);color:var(--fg-1)}
+.sidebar .sidebar-role-button.selected{background:var(--brand-tint);color:var(--brand-fg-hover);font-weight:600;box-shadow:inset 0 0 0 1px var(--brand-stroke)}
+.sidebar .sidebar-role-button:focus-visible{outline:2px solid var(--focus-stroke);outline-offset:-2px}
+.sidebar.collapsed .sidebar-role{padding:8px 6px 4px}
+.sidebar.collapsed .sidebar-role-buttons{grid-template-columns:1fr;background:transparent;border:0;padding:0;gap:4px}
+.sidebar.collapsed .sidebar-role-button{min-height:38px}
+.sidebar.collapsed .sidebar-role-heading{display:none}
+.sidebar .sidebar-bottom{border-top:0}
+
+/* --- Locations tree: closed by default, selection still highlighted on the visible parent --- */
+.loc-node.contains-selection>.loc-row{background:var(--bg-subtle-selected,#333);color:var(--fg-1,#fff)}
+.loc-node.contains-selection>.loc-row::before{content:"";position:absolute;left:0;top:50%;width:3px;height:16px;margin-top:-8px;border-radius:2px;background:var(--brand-fg,#4cc8a0);opacity:.6}
+.loc-node.contains-selection>.loc-row .loc-label{font-weight:600}
+
+/* --- Urgent attention: colour by urgency, action button per item --- */
+.urgent-panel .urgent-panel-entry{position:relative;border-left:3px solid transparent}
+.urgent-panel .urgent-panel-entry.is-overdue{border-left-color:var(--status-danger)}
+.urgent-panel .urgent-panel-entry.is-overdue .urgent-panel-item{background:#2f1c1e!important}
+.urgent-panel .urgent-panel-entry.is-overdue .urgent-panel-reasons>span{background:var(--status-danger-bg)!important;color:var(--status-danger-fg)!important;border-color:var(--status-danger-stroke)!important}
+.urgent-panel .urgent-panel-entry.is-due{border-left-color:var(--status-warning)}
+.urgent-panel .urgent-panel-entry.is-due .urgent-panel-item{background:#2b2618!important}
+.urgent-panel .urgent-panel-entry.is-repair{border-left-color:var(--stroke-1)}
+.urgent-panel .urgent-panel-entry.is-repair .urgent-panel-reasons>span{background:var(--bg-3)!important;color:var(--fg-2)!important;border-color:var(--stroke-2)!important}
+.urgent-panel .urgent-panel-entry .urgent-panel-item{padding-bottom:8px}
+.urgent-panel .urgent-panel-action{display:flex;align-items:center;gap:6px;margin:0 15px 12px;min-height:30px;padding:4px 10px;border:1px solid var(--brand-stroke);border-radius:var(--radius-md);background:var(--brand-bg);color:#fff;font-size:12px;font-weight:600}
+.urgent-panel .urgent-panel-action:hover{background:var(--brand-bg-hover)}
+.urgent-panel .urgent-panel-entry.is-overdue .urgent-panel-action,.urgent-panel .urgent-panel-entry.is-due .urgent-panel-action{width:calc(100% - 30px);justify-content:center}
+.urgent-panel .urgent-panel-entry.is-overdue{background:#2f1c1e}
+.urgent-panel .urgent-panel-entry.is-due{background:#2b2618}
+.urgent-panel .urgent-panel-body{max-height:min(300px,45dvh)!important}
+
+/* --- Lifecycle & maintenance list --- */
+.data-table tr.overdue-row{background:#33191c!important;box-shadow:inset 3px 0 0 var(--status-danger)}
+.data-table tr.flagged-row{box-shadow:inset 3px 0 0 var(--status-warning)}
+.due-since{margin-top:4px;font-size:11px;color:var(--status-warning-fg)}
+.filter-tab.due-tab span{background:var(--status-warning-bg);color:var(--status-warning-fg)}
+
+/* --- Quick checkout on Calibration Due equipment --- */
+.asset-action .due-checkout svg,.data-table .due-icon{color:#ffd58a}
+.calibration-warning{display:flex;gap:12px;margin-bottom:16px;padding:12px 14px;border:1px solid var(--status-warning-stroke);border-radius:var(--radius-md);background:var(--status-warning-bg);color:var(--status-warning-fg)}
+.calibration-warning strong{display:block;color:var(--fg-1);font-size:13px}
+.calibration-warning p{margin:4px 0 10px;font-size:12px;line-height:1.5;color:var(--status-warning-fg)}
+
+/* --- Send for calibration dialog --- */
+.return-choices{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.return-choice{min-height:40px;padding:6px 8px;border:1px solid var(--stroke-2);border-radius:var(--radius-md);background:var(--bg-1);color:var(--fg-2);font-size:13px}
+.return-choice:hover{background:var(--bg-1-hover);color:var(--fg-1)}
+.return-choice.selected{background:var(--brand-tint);border-color:var(--brand-stroke);color:var(--brand-fg-hover);font-weight:600}
+.due-back{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:10px 0 0;padding:8px 10px;border-radius:var(--radius-md);background:var(--bg-inset);font-size:13px;color:var(--fg-2)}
+.due-back strong{color:var(--fg-1)}
+.due-back span{color:var(--fg-3);font-size:12px}
+.link-button{padding:0;border:0;background:none;color:var(--brand-fg);font:inherit;text-decoration:underline;cursor:pointer}
+.link-button:hover{color:var(--brand-fg-hover)}
+@media(max-width:480px){.return-choices{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* --- Time used as HH:MM --- */
+.duration-input{display:flex;align-items:center;gap:6px}
+.duration-input input{width:84px;text-align:center;font-variant-numeric:tabular-nums}
+.duration-input>span{font-size:18px;font-weight:600;color:var(--fg-2)}
+.duration-presets{display:flex;flex-wrap:wrap;gap:4px;margin-top:8px}
+.duration-preset{min-height:28px;padding:2px 10px;border:1px solid var(--stroke-2);border-radius:var(--radius-circular);background:var(--bg-1);color:var(--fg-2);font-size:12px;font-variant-numeric:tabular-nums}
+.duration-preset:hover{background:var(--bg-1-hover);color:var(--fg-1)}
+
+/* Field errors that block a step. */
+input[aria-invalid="true"]{border-color:var(--status-danger)!important}
+.report-controls .form-error{display:flex;align-items:center;gap:8px;margin:4px 0 0}
+
+/* Narrower expanded sidebar so tables keep their Actions column on a 1440 px screen. */
+:root{--nav-w:264px}
+.report-actions button:disabled{opacity:.45;cursor:not-allowed}

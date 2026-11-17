@@ -85,6 +85,29 @@ export function lifecycleFlags(asset: Asset, now = new Date()) {
   }
 }
 
+/** The date the three-year calibration interval ends (YYYY-MM-DD). */
+export function calibrationDueDate(asset: Pick<Asset, 'lastCalibratedOn'>): string {
+  return localDateISO(anniversary(parseLocalDate(asset.lastCalibratedOn), 3))
+}
+
+/** Adds whole calendar days to a YYYY-MM-DD date. */
+export function addDaysISO(value: string, days: number): string {
+  const date = parseLocalDate(value)
+  date.setDate(date.getDate() + days)
+  return localDateISO(date)
+}
+
+/** Converts an HH:MM duration to decimal hours, rounded to 0.01 h (15 min = 0.25 h). */
+export function durationToHours(hours: number, minutes: number): number {
+  return Math.round((hours + minutes / 60) * 100) / 100
+}
+
+/** Shows decimal hours as H:MM, rounding down so a limit is never overstated (1.75 → 1:45). */
+export function formatDuration(decimalHours: number): string {
+  const totalMinutes = Math.max(0, Math.floor(Math.round(decimalHours * 6000) / 100))
+  return `${Math.floor(totalMinutes / 60)}:${String(totalMinutes % 60).padStart(2, '0')}`
+}
+
 export function calendarDaysUntil(value: string, now = new Date()): number {
   const target = parseLocalDate(value)
   // UTC is used only to measure distance between local calendar components (DST-safe).
