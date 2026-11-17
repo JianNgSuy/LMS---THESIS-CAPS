@@ -4,6 +4,7 @@ import App from './App'
 import './index.css'
 import './workbench.css'
 import './fluent.css'
+import './usability.css'
 class AppBoundary extends Component<{children: ReactNode}, {failed: boolean}> {
   state = {failed: false}
   static getDerivedStateFromError() { return {failed: true} }

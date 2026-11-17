@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
-import { AlertTriangle, ArrowRight, Check, LoaderCircle, Package, Upload, X } from 'lucide-react'
-import { CATEGORIES, CONDITIONS, LABORATORIES, lifecycleFlags, localDateISO, maxReturnHours, parseLocalDate, returnHoursLimitMessage, type Asset, type Category, type Condition, type LaboratoryRoom, type Role, type TechnicianUsage, type Usage } from '../lib/domain'
+import { AlertTriangle, ArrowRight, CalendarDays, Check, LoaderCircle, Package, Upload, Wrench, X } from 'lucide-react'
+import { CATEGORIES, CONDITIONS, LABORATORIES, addDaysISO, calendarDaysUntil, calibrationDueDate, durationToHours, formatDuration, lifecycleFlags, localDateISO, maxReturnHours, parseLocalDate, type Asset, type Category, type Condition, type LaboratoryRoom, type Role, type TechnicianUsage, type Usage } from '../lib/domain'
 import { service } from '../lib/service'
 import { PHOTO_ACCEPT, normalizeEquipmentPhoto } from '../lib/photo'
 import { Button } from './ui/button'
@@ -16,6 +16,8 @@ export type Workflow = { type: 'checkout' | 'return' | 'calibration' | 'complete
 type WorkflowDialogsProps = {
   workflow: Workflow
   onClose: () => void
+  /** Replaces the open dialog with another workflow, e.g. Send for calibration from a checkout warning. */
+  onOpenWorkflow?: (workflow: Workflow) => void
   role: Role
   assets: Asset[]
   history: (Usage | TechnicianUsage)[]
@@ -36,8 +38,8 @@ const titles = {
 
 const descriptions = {
   checkout: 'Enter your student ID, then choose a category to confirm checkout.',
-  return: 'Record the time used and the equipment condition on return.',
-  calibration: 'Record transit dates so the laboratory can track the expected return.',
+  return: 'Record how long the equipment was used and its condition on return.',
+  calibration: 'Choose when the equipment is due back so the laboratory can track its return.',
   complete: 'Confirm this equipment has returned and record its calibration date.',
   edit: 'Keep the inventory and lifecycle records accurate.',
   delete: 'Remove this unit from the active laboratory inventory.',
@@ -59,18 +61,21 @@ export function WorkflowDialogs(props: WorkflowDialogsProps) {
   return <WorkflowDialog key={key} {...props} workflow={props.workflow} />
 }
 
-function WorkflowDialog({ workflow, onClose, role, assets, history, onSuccess, defaultRoom = 'V313' }: WorkflowDialogsProps & { workflow: NonNullable<Workflow> }) {
+function WorkflowDialog({ workflow, onClose, onOpenWorkflow, role, assets, history, onSuccess, defaultRoom = 'V313' }: WorkflowDialogsProps & { workflow: NonNullable<Workflow> }) {
   const asset = 'asset' in workflow ? workflow.asset : undefined
   const today = localDateISO()
   const [busy, setBusy] = useState(false)
   const busyRef = useRef(false)
   const [error, setError] = useState('')
   const [borrowerId, setBorrowerId] = useState('')
-  const [hours, setHours] = useState('')
+  const [usedHours, setUsedHours] = useState('')
+  const [usedMinutes, setUsedMinutes] = useState('')
   const [condition, setCondition] = useState<Condition>(asset?.condition ?? 'Serviceable / Good')
   const [remarks, setRemarks] = useState('')
   const [transitStart, setTransitStart] = useState(today)
-  const [estimatedReturn, setEstimatedReturn] = useState('')
+  const [customReturn, setCustomReturn] = useState('')
+  const [returnChoice, setReturnChoice] = useState<number | 'custom' | null>(null)
+  const [showTransitStart, setShowTransitStart] = useState(false)
   const [calibrationDate, setCalibrationDate] = useState(today)
   const [confirmed, setConfirmed] = useState(false)
   const photoInputRef = useRef<HTMLInputElement>(null)
@@ -151,27 +156,40 @@ function WorkflowDialog({ workflow, onClose, role, assets, history, onSuccess, d
   function submitReturn(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!asset) return
-    const utilizedHours = Number(hours)
-    if (!hours || !Number.isFinite(utilizedHours) || utilizedHours < 0.01) { setError('Enter at least 0.01 utilized hours.'); return }
+    const wholeNumber = /^\d+$/
+    const hourText = usedHours.trim() || '0'
+    const minuteText = usedMinutes.trim() || '0'
+    if (!wholeNumber.test(hourText) || !wholeNumber.test(minuteText)) { setError('Enter the time used as whole hours and minutes (HH:MM).'); return }
+    if (Number(minuteText) > 59) { setError('Minutes must be from 00 to 59.'); return }
+    const utilizedHours = durationToHours(Number(hourText), Number(minuteText))
+    if (utilizedHours < 0.01) { setError('Enter at least 1 minute of time used.'); return }
     const openUsage = history.find((entry) => entry.assetId === asset.id && !entry.returnedAt)
-    if (openUsage) { const limit = maxReturnHours(openUsage.checkedOutAt); if (utilizedHours > limit) { setError(returnHoursLimitMessage(limit)); return } }
+    if (openUsage) { const limit = maxReturnHours(openUsage.checkedOutAt); if (utilizedHours > limit) { setError(`Time used cannot be more than the time since checkout (at most ${formatDuration(limit)}).`); return } }
     if (!remarks.trim()) { setError('Enter condition remarks for the return record.'); return }
-    void perform(() => service.returnAsset(role, { assetId: asset.id, hours: utilizedHours, condition, remarks }), `${asset.id} returned. ${utilizedHours} utilized hours recorded.`)
+    void perform(() => service.returnAsset(role, { assetId: asset.id, hours: utilizedHours, condition, remarks }), `${asset.id} returned. ${formatDuration(utilizedHours)} (${utilizedHours} utilized hours) recorded.`)
   }
+
+  // Calibration dates: the return date is computed from the chosen period; errors show live instead of blocking the date picker.
+  const estimatedReturn = returnChoice === 'custom' ? customReturn : returnChoice && transitStart ? addDaysISO(transitStart, returnChoice) : ''
+  const transitStartError = transitStart && transitStart > today ? 'Transit start cannot be in the future.' : ''
+  const returnRangeError = estimatedReturn && transitStart && estimatedReturn < transitStart ? 'The estimated return date is before the transit start date. Choose a later return date.' : ''
+  const completeDateError = !calibrationDate ? '' : calibrationDate > today ? 'The calibration date cannot be in the future.' : asset?.transitStart && calibrationDate < asset.transitStart ? `The calibration date cannot be before the transit start date (${formatDate(asset.transitStart)}).` : ''
+  const editTransitError = draft.status === 'In Transit / Out for Calibration' && draft.transitStart && draft.estimatedReturn && draft.estimatedReturn < draft.transitStart ? 'The estimated return date is before the transit start date.' : ''
 
   function submitCalibration(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!asset) return
-    if (!transitStart || !estimatedReturn) { setError('Enter the transit start and estimated return dates.'); return }
-    if (transitStart > today) { setError('Transit start cannot be in the future.'); return }
-    if (estimatedReturn < transitStart) { setError('Estimated return must be on or after transit start.'); return }
-    void perform(() => service.sendForCalibration(role, { assetId: asset.id, transitStart, estimatedReturn }), `${asset.id} marked out for calibration.`)
+    if (!transitStart) { setError('Enter the transit start date.'); return }
+    if (!estimatedReturn) { setError('Choose when the equipment is due back.'); return }
+    if (transitStartError || returnRangeError) { setError(transitStartError || returnRangeError); return }
+    void perform(() => service.sendForCalibration(role, { assetId: asset.id, transitStart, estimatedReturn }), `${asset.id} marked out for calibration, due back ${formatDate(estimatedReturn)}.`)
   }
 
   function submitComplete(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!asset) return
     if (!calibrationDate) { setError('Enter the completed calibration date.'); return }
+    if (completeDateError) { setError(completeDateError); return }
     if (!confirmed) { setError('Confirm that the unit has returned and its calibration is complete.'); return }
     void perform(() => service.completeCalibration(role, asset.id, calibrationDate), `${asset.id} calibration completed. Equipment is available.`)
   }
@@ -187,18 +205,20 @@ function WorkflowDialog({ workflow, onClose, role, assets, history, onSuccess, d
     }
     if (!draft.purchasedOn || !draft.lastCalibratedOn) { setError('Purchase and last calibration dates are required.'); return }
     if (draft.purchasedOn > today || draft.lastCalibratedOn > today) { setError('Purchase and calibration dates cannot be in the future.'); return }
+    if (editTransitError) { setError(editTransitError); return }
     void perform(() => service.saveAsset(role, draft), `${draft.id.trim()} ${workflow.type === 'add' ? 'added to inventory' : 'updated'}.`)
   }
 
-  const footer = (label: string, destructive = false) => (
+  const footer = (label: string, destructive = false, blocked = false) => (
     <div className="form-footer">
       <Button type="button" variant="outline" disabled={busy} onClick={onClose}>Cancel</Button>
-      <Button type="submit" variant={destructive ? 'destructive' : 'default'} disabled={busy || photoProcessing}>
+      <Button type="submit" variant={destructive ? 'destructive' : 'default'} disabled={busy || photoProcessing || blocked}>
         {busy || photoProcessing ? <LoaderCircle className="size-4 animate-spin" aria-hidden="true" /> : destructive ? <AlertTriangle className="size-4" aria-hidden="true" /> : <Check className="size-4" aria-hidden="true" />}
         {busy ? 'Saving…' : photoProcessing ? 'Preparing photo…' : label}
       </Button>
     </div>
   )
+  const fieldError = (id: string, message: string) => message ? <p id={id} className="form-error" role="alert"><AlertTriangle className="size-4 shrink-0" aria-hidden="true" />{message}</p> : null
   const errorMessage = error ? <p id="workflow-error" className="form-error" role="alert"><AlertTriangle className="size-4 shrink-0" aria-hidden="true" />{error}</p> : null
   const assetHistory = asset ? history.filter((entry) => entry.assetId === asset.id).sort((a, b) => b.checkedOutAt.localeCompare(a.checkedOutAt)) : []
   const flags = asset ? lifecycleFlags(asset) : null
@@ -220,6 +240,14 @@ function WorkflowDialog({ workflow, onClose, role, assets, history, onSuccess, d
 
         {denied ? <p className="form-error" role="alert">Your selected role has read-only access to this workflow.</p> : <>
           {workflow.type === 'checkout' && <form noValidate onSubmit={submitCheckout} aria-describedby={error ? 'workflow-error' : undefined}>
+            {asset && role === 'technician' && flags?.calibrationDue && <div className="calibration-warning" role="alert">
+              <AlertTriangle className="size-5 shrink-0" aria-hidden="true" />
+              <div>
+                <strong>This unit is due for calibration</strong>
+                <p>Its three-year calibration interval ended on {formatDate(calibrationDueDate(asset))}. You can still lend it, or send it for calibration instead.</p>
+                {onOpenWorkflow && <Button type="button" variant="outline" disabled={busy} onClick={() => onOpenWorkflow({ type: 'calibration', asset })}><Wrench className="size-4" aria-hidden="true" />Send for calibration instead</Button>}
+              </div>
+            </div>}
             <div className="form-field">
               <Label htmlFor="checkout-borrower">Student ID</Label>
               <Input id="checkout-borrower" autoFocus autoComplete="off" placeholder="e.g. 12345678" value={borrowerId} onChange={(event) => setBorrowerId(event.target.value)} maxLength={100} disabled={busy} required aria-invalid={Boolean(error)} />
@@ -239,7 +267,7 @@ function WorkflowDialog({ workflow, onClose, role, assets, history, onSuccess, d
 
           {workflow.type === 'return' && <form noValidate onSubmit={submitReturn} aria-describedby={error ? 'workflow-error' : undefined}>
             <div className="field-grid">
-              <div className="form-field"><Label htmlFor="return-hours">Total hours utilized</Label><Input id="return-hours" autoFocus type="number" inputMode="decimal" min="0.01" step="0.25" placeholder="e.g. 2.5" value={hours} onChange={(event) => setHours(event.target.value)} disabled={busy} required />{openCheckout && <p className="field-hint">Out since {formatTimestamp(openCheckout.checkedOutAt)}. Up to {maxReturnHours(openCheckout.checkedOutAt)} h can be recorded.</p>}</div>
+              <div className="form-field"><Label htmlFor="return-hours">Time used (HH:MM)</Label><div className="duration-input" role="group" aria-label="Time used, hours and minutes"><Input id="return-hours" autoFocus type="number" inputMode="numeric" min="0" step="1" placeholder="0" aria-label="Hours used" value={usedHours} onChange={(event) => setUsedHours(event.target.value)} disabled={busy} /><span aria-hidden="true">:</span><Input id="return-minutes" type="number" inputMode="numeric" min="0" max="59" step="5" placeholder="00" aria-label="Minutes used" value={usedMinutes} onChange={(event) => setUsedMinutes(event.target.value)} onBlur={() => { if (/^\d$/.test(usedMinutes)) setUsedMinutes(usedMinutes.padStart(2, '0')) }} disabled={busy} /></div><div className="duration-presets" aria-label="Common durations">{[[0, 15], [0, 30], [1, 0], [2, 0], [3, 0]].map(([h, m]) => <button key={`${h}:${m}`} type="button" className="duration-preset" disabled={busy} onClick={() => { setUsedHours(String(h)); setUsedMinutes(String(m).padStart(2, '0')) }}>{h}:{String(m).padStart(2, '0')}</button>)}</div>{openCheckout && <p className="field-hint">Out since {formatTimestamp(openCheckout.checkedOutAt)}. Up to {formatDuration(maxReturnHours(openCheckout.checkedOutAt))} can be recorded.</p>}</div>
               <div className="form-field"><Label htmlFor="return-condition">Condition upon return</Label><select id="return-condition" className="native-select" value={condition} onChange={(event) => setCondition(event.target.value as Condition)} disabled={busy}>{CONDITIONS.map((value) => <option key={value}>{value}</option>)}</select></div>
             </div>
             <div className="form-field"><Label htmlFor="return-remarks">Condition remarks</Label><Textarea id="return-remarks" placeholder="Describe the condition after use…" value={remarks} onChange={(event) => setRemarks(event.target.value)} disabled={busy} required rows={3} /></div>
@@ -247,18 +275,26 @@ function WorkflowDialog({ workflow, onClose, role, assets, history, onSuccess, d
           </form>}
 
           {workflow.type === 'calibration' && <form noValidate onSubmit={submitCalibration} aria-describedby={error ? 'workflow-error' : undefined}>
-            <div className="field-grid">
-              <div className="form-field"><Label htmlFor="transit-start">Transit start date</Label><Input id="transit-start" type="date" value={transitStart} max={today} onChange={(event) => setTransitStart(event.target.value)} disabled={busy} required /></div>
-              <div className="form-field"><Label htmlFor="estimated-return">Estimated return date</Label><Input id="estimated-return" type="date" value={estimatedReturn} min={transitStart} onChange={(event) => setEstimatedReturn(event.target.value)} disabled={busy} required /></div>
+            <div className="form-field">
+              <Label id="return-in-label">Due back in</Label>
+              <div className="return-choices" role="radiogroup" aria-labelledby="return-in-label">
+                {([[7, '1 week'], [14, '2 weeks'], [28, '4 weeks'], ['custom', 'Pick a date']] as const).map(([value, label]) => <button key={label} type="button" role="radio" aria-checked={returnChoice === value} className={`return-choice ${returnChoice === value ? 'selected' : ''}`} disabled={busy} onClick={() => { setReturnChoice(value); setError(''); if (value === 'custom' && !customReturn && transitStart) setCustomReturn(addDaysISO(transitStart, 14)) }}>{label}</button>)}
+              </div>
+              {returnChoice === 'custom' && <div className="mt-3"><Label htmlFor="estimated-return">Estimated return date</Label><Input id="estimated-return" type="date" value={customReturn} aria-invalid={Boolean(returnRangeError)} aria-describedby={returnRangeError ? 'return-range-error' : undefined} onChange={(event) => setCustomReturn(event.target.value)} disabled={busy} required /></div>}
+              {estimatedReturn && !returnRangeError && <p className="due-back"><CalendarDays className="size-4 shrink-0" aria-hidden="true" />Due back <strong>{new Intl.DateTimeFormat('en-PH', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }).format(parseLocalDate(estimatedReturn))}</strong>{transitStart && <span>({calendarDaysUntil(estimatedReturn, parseLocalDate(transitStart))} days after transit start)</span>}</p>}
+              {fieldError('return-range-error', returnRangeError)}
             </div>
+            {showTransitStart
+              ? <div className="form-field"><Label htmlFor="transit-start">Transit start date</Label><Input id="transit-start" type="date" value={transitStart} aria-invalid={Boolean(transitStartError)} onChange={(event) => setTransitStart(event.target.value)} disabled={busy} required />{fieldError('transit-start-error', transitStartError)}</div>
+              : <p className="field-hint">Transit starts today, {formatDate(transitStart)}. <button type="button" className="link-button" disabled={busy} onClick={() => setShowTransitStart(true)}>Change start date</button></p>}
             <p className="field-hint">This equipment will be unavailable for checkout until its calibration is completed.</p>
-            {errorMessage}{footer('Send for calibration')}
+            {errorMessage}{footer('Send for calibration', false, !estimatedReturn || Boolean(returnRangeError || transitStartError))}
           </form>}
 
           {workflow.type === 'complete' && <form noValidate onSubmit={submitComplete} aria-describedby={error ? 'workflow-error' : undefined}>
-            <div className="form-field"><Label htmlFor="calibration-date">Completed calibration date</Label><Input id="calibration-date" type="date" value={calibrationDate} min={asset?.transitStart} max={today} onChange={(event) => setCalibrationDate(event.target.value)} disabled={busy} required /></div>
+            <div className="form-field"><Label htmlFor="calibration-date">Completed calibration date</Label><Input id="calibration-date" type="date" value={calibrationDate} aria-invalid={Boolean(completeDateError)} onChange={(event) => setCalibrationDate(event.target.value)} disabled={busy} required />{fieldError('calibration-date-error', completeDateError)}</div>
             <label className="confirmation-check" htmlFor="calibration-confirm"><input id="calibration-confirm" type="checkbox" checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} disabled={busy} /><span>I confirm this unit has returned to {asset?.room} and its calibration is complete.</span></label>
-            {errorMessage}{footer('Complete calibration')}
+            {errorMessage}{footer('Complete calibration', false, Boolean(completeDateError))}
           </form>}
 
           {(workflow.type === 'add' || workflow.type === 'edit') && <form noValidate onSubmit={submitAsset} aria-describedby={error ? 'workflow-error' : undefined}>
@@ -291,7 +327,8 @@ function WorkflowDialog({ workflow, onClose, role, assets, history, onSuccess, d
               <div className="form-field"><Label htmlFor="asset-status">Current status</Label><Input id="asset-status" value={draft.status} readOnly /><p className="field-hint">Managed through checkout, return, and calibration.</p></div>
               {draft.status === 'In Transit / Out for Calibration' && <>
                 <div className="form-field"><Label htmlFor="asset-transit">Transit start date</Label><Input id="asset-transit" type="date" max={today} value={draft.transitStart ?? ''} onChange={(event) => updateDraft('transitStart', event.target.value)} disabled={busy} required /></div>
-                <div className="form-field"><Label htmlFor="asset-return">Estimated return date</Label><Input id="asset-return" type="date" min={draft.transitStart} value={draft.estimatedReturn ?? ''} onChange={(event) => updateDraft('estimatedReturn', event.target.value)} disabled={busy} required /></div>
+                <div className="form-field"><Label htmlFor="asset-return">Estimated return date</Label><Input id="asset-return" type="date" aria-invalid={Boolean(editTransitError)} value={draft.estimatedReturn ?? ''} onChange={(event) => updateDraft('estimatedReturn', event.target.value)} disabled={busy} required /></div>
+                {editTransitError && <div className="col-span-full">{fieldError('edit-transit-error', editTransitError)}</div>}
               </>}
             </div>
             <div className="form-field"><Label htmlFor="asset-remarks">Maintenance / condition remarks</Label><Textarea id="asset-remarks" rows={3} value={draft.remarks} placeholder="Latest maintenance or condition notes…" onChange={(event) => updateDraft('remarks', event.target.value)} disabled={busy} /></div>

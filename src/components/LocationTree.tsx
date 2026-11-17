@@ -43,13 +43,14 @@ function buildTree(rooms: readonly LaboratoryRoom[], assets: Asset[], locations:
 
 export function LocationTree({ rooms, assets, locations, selection, onSelectRoom, onSelectShelf, onSelectAsset }: Props) {
   const tree = useMemo(() => buildTree(rooms, assets, locations), [rooms, assets, locations])
-  const [expanded, setExpanded] = useState<Set<string>>(() => new Set([`room:${selection.room}`]))
+  // Rooms start closed and open only when clicked; the selection stays highlighted on its nearest visible row.
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set())
   const [focusKey, setFocusKey] = useState<string>(`room:${selection.room}`)
   const listRef = useRef<HTMLUListElement>(null)
 
   const selectedKey = selection.kind === 'room' ? `room:${selection.room}` : selection.kind === 'shelf' ? `shelf:${selection.room}:${selection.shelfId}` : `asset:${selection.room}:${selection.assetId}`
 
-  // Reveal the selected entry: a selection made on the map or in another view expands its ancestors.
+  // The selected entry's ancestors, used to highlight the nearest visible row while its branch is closed.
   const ancestors = useMemo(() => {
     const keys = [`room:${selection.room}`]
     if (selection.kind === 'shelf') keys.push(`shelf:${selection.room}:${selection.shelfId}`)
@@ -59,10 +60,6 @@ export function LocationTree({ rooms, assets, locations, selection, onSelectRoom
     }
     return keys.join('|')
   }, [selection, tree])
-  useEffect(() => {
-    const keys = ancestors.split('|')
-    setExpanded(prev => keys.every(k => prev.has(k)) ? prev : new Set([...prev, ...keys]))
-  }, [ancestors])
   useEffect(() => { setFocusKey(selectedKey) }, [selectedKey])
 
   const rows = useMemo(() => {
@@ -85,16 +82,18 @@ export function LocationTree({ rooms, assets, locations, selection, onSelectRoom
     return out
   }, [tree, expanded])
 
+  const highlightKey = rows.some(r => r.key === selectedKey) ? selectedKey : ancestors.split('|').reverse().find(key => rows.some(r => r.key === key))
+
   // Keep a focusable row even when the focused one collapses out of view.
-  const tabKey = rows.some(r => r.key === focusKey) ? focusKey : rows.find(r => r.key === selectedKey)?.key ?? rows[0]?.key
+  const tabKey = rows.some(r => r.key === focusKey) ? focusKey : highlightKey ?? rows[0]?.key
 
   function toggle(key: string, open?: boolean) {
     setExpanded(prev => { const next = new Set(prev); if (open ?? !next.has(key)) next.add(key); else next.delete(key); return next })
   }
   function activate(row: Row) {
     setFocusKey(row.key)
-    if (row.kind === 'room') { toggle(row.key, true); onSelectRoom(row.room) }
-    else if (row.kind === 'shelf' && row.shelf) onSelectShelf(row.room, row.shelf)
+    if (row.kind === 'room') { toggle(row.key); onSelectRoom(row.room) }
+    else if (row.kind === 'shelf' && row.shelf) { toggle(row.key, true); onSelectShelf(row.room, row.shelf) }
     else if (row.kind === 'unassigned') toggle(row.key)
     else if (row.asset) onSelectAsset(row.room, row.asset)
   }
@@ -123,8 +122,9 @@ export function LocationTree({ rooms, assets, locations, selection, onSelectRoom
     {rows.map(row => {
       const open = row.branch && expanded.has(row.key)
       const selected = row.key === selectedKey
+      const containsSelection = !selected && row.key === highlightKey
       const Icon = row.kind === 'room' ? DoorOpen : row.kind === 'shelf' ? Layers : row.kind === 'unassigned' ? PackageOpen : Box
-      return <li key={row.key} className={`loc-node ${selected ? 'selected' : ''}`} data-kind={row.kind === 'equipment' ? 'equipment' : row.kind} role="none">
+      return <li key={row.key} className={`loc-node ${selected ? 'selected' : ''} ${containsSelection ? 'contains-selection' : ''}`} data-kind={row.kind === 'equipment' ? 'equipment' : row.kind} role="none">
         <div
           className="loc-row" role="treeitem" data-key={row.key} aria-level={row.level} aria-expanded={row.branch ? open : undefined} aria-selected={selected}
           tabIndex={row.key === tabKey ? 0 : -1} style={{ '--loc-level': row.level } as CSSProperties}

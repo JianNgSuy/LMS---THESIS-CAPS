@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { MAX_ASSET_PHOTO_DATA_URL_LENGTH, REPORT_COLUMNS, buildReportRows, categoryTotals, inclusiveDateRange, lifecycleFlags, localDateISO, maxReturnHours, parseLocalDate, reportToCsv, type Asset, type LaboratoryRoom, type Usage } from './domain'
+import { MAX_ASSET_PHOTO_DATA_URL_LENGTH, addDaysISO, calibrationDueDate, durationToHours, formatDuration, REPORT_COLUMNS, buildReportRows, categoryTotals, inclusiveDateRange, lifecycleFlags, localDateISO, maxReturnHours, parseLocalDate, reportToCsv, type Asset, type LaboratoryRoom, type Usage } from './domain'
 import { MockService } from './mock-service'
 import { createSeed } from './seed'
 
@@ -225,5 +225,23 @@ describe('mock API role boundaries and state transitions', () => {
     expect(storage.getItem('v313-demo-state-v1')).toBe(originalPublic)
     expect(storage.getItem('v313-demo-borrowers-v1')).toBe(originalPrivate)
     expect(originalPublic).not.toContain('borrowerId')
+  })
+})
+
+describe('usability helpers', () => {
+  it('converts HH:MM durations to decimal hours and back', () => {
+    expect(durationToHours(0, 15)).toBe(0.25)
+    expect(durationToHours(1, 45)).toBe(1.75)
+    expect(durationToHours(0, 1)).toBe(0.02)
+    expect(formatDuration(1.75)).toBe('1:45')
+    expect(formatDuration(0.25)).toBe('0:15')
+    expect(formatDuration(2.26)).toBe('2:15')
+    expect(formatDuration(0)).toBe('0:00')
+  })
+
+  it('adds calendar days and finds the calibration due date', () => {
+    expect(addDaysISO('2026-11-17', 14)).toBe('2026-12-01')
+    expect(addDaysISO('2026-12-25', 14)).toBe('2027-01-08')
+    expect(calibrationDueDate({ lastCalibratedOn: '2024-02-29' })).toBe('2027-02-28')
   })
 })
