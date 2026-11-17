@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
 import { AlertTriangle, ArrowRight, CalendarDays, Check, LoaderCircle, Package, Upload, Wrench, X } from 'lucide-react'
-import { CATEGORIES, CONDITIONS, LABORATORIES, addDaysISO, calendarDaysUntil, calibrationDueDate, durationToHours, formatDuration, lifecycleFlags, localDateISO, maxReturnHours, parseLocalDate, type Asset, type Category, type Condition, type LaboratoryRoom, type Role, type TechnicianUsage, type Usage } from '../lib/domain'
+import { CATEGORIES, CONDITIONS, DEFAULT_RETURN_REMARKS, LABORATORIES, addDaysISO, calendarDaysUntil, calibrationDueDate, durationToHours, returnRemarks, formatDuration, lifecycleFlags, localDateISO, maxReturnHours, parseLocalDate, type Asset, type Category, type Condition, type LaboratoryRoom, type Role, type TechnicianUsage, type Usage } from '../lib/domain'
 import { service } from '../lib/service'
 import { PHOTO_ACCEPT, normalizeEquipmentPhoto } from '../lib/photo'
 import { Button } from './ui/button'
@@ -165,8 +165,8 @@ function WorkflowDialog({ workflow, onClose, onOpenWorkflow, role, assets, histo
     if (utilizedHours < 0.01) { setError('Enter at least 1 minute of time used.'); return }
     const openUsage = history.find((entry) => entry.assetId === asset.id && !entry.returnedAt)
     if (openUsage) { const limit = maxReturnHours(openUsage.checkedOutAt); if (utilizedHours > limit) { setError(`Time used cannot be more than the time since checkout (at most ${formatDuration(limit)}).`); return } }
-    if (!remarks.trim()) { setError('Enter condition remarks for the return record.'); return }
-    void perform(() => service.returnAsset(role, { assetId: asset.id, hours: utilizedHours, condition, remarks }), `${asset.id} returned. ${formatDuration(utilizedHours)} (${utilizedHours} utilized hours) recorded.`)
+    // Blank remarks are replaced with a default that matches the selected condition.
+    void perform(() => service.returnAsset(role, { assetId: asset.id, hours: utilizedHours, condition, remarks: returnRemarks(condition, remarks) }), `${asset.id} returned. ${formatDuration(utilizedHours)} (${utilizedHours} utilized hours) recorded.`)
   }
 
   // Calibration dates: the return date is computed from the chosen period; errors show live instead of blocking the date picker.
@@ -270,7 +270,7 @@ function WorkflowDialog({ workflow, onClose, onOpenWorkflow, role, assets, histo
               <div className="form-field"><Label htmlFor="return-hours">Time used (HH:MM)</Label><div className="duration-input" role="group" aria-label="Time used, hours and minutes"><Input id="return-hours" autoFocus type="number" inputMode="numeric" min="0" step="1" placeholder="0" aria-label="Hours used" value={usedHours} onChange={(event) => setUsedHours(event.target.value)} disabled={busy} /><span aria-hidden="true">:</span><Input id="return-minutes" type="number" inputMode="numeric" min="0" max="59" step="5" placeholder="00" aria-label="Minutes used" value={usedMinutes} onChange={(event) => setUsedMinutes(event.target.value)} onBlur={() => { if (/^\d$/.test(usedMinutes)) setUsedMinutes(usedMinutes.padStart(2, '0')) }} disabled={busy} /></div><div className="duration-presets" aria-label="Common durations">{[[0, 15], [0, 30], [1, 0], [2, 0], [3, 0]].map(([h, m]) => <button key={`${h}:${m}`} type="button" className="duration-preset" disabled={busy} onClick={() => { setUsedHours(String(h)); setUsedMinutes(String(m).padStart(2, '0')) }}>{h}:{String(m).padStart(2, '0')}</button>)}</div>{openCheckout && <p className="field-hint">Out since {formatTimestamp(openCheckout.checkedOutAt)}. Up to {formatDuration(maxReturnHours(openCheckout.checkedOutAt))} can be recorded.</p>}</div>
               <div className="form-field"><Label htmlFor="return-condition">Condition upon return</Label><select id="return-condition" className="native-select" value={condition} onChange={(event) => setCondition(event.target.value as Condition)} disabled={busy}>{CONDITIONS.map((value) => <option key={value}>{value}</option>)}</select></div>
             </div>
-            <div className="form-field"><Label htmlFor="return-remarks">Condition remarks</Label><Textarea id="return-remarks" placeholder="Describe the condition after use…" value={remarks} onChange={(event) => setRemarks(event.target.value)} disabled={busy} required rows={3} /></div>
+            <div className="form-field"><Label htmlFor="return-remarks">Condition remarks <span className="font-normal">(optional)</span></Label><Textarea id="return-remarks" placeholder={DEFAULT_RETURN_REMARKS[condition]} value={remarks} onChange={(event) => setRemarks(event.target.value)} disabled={busy} rows={3} aria-describedby="return-remarks-hint" /><p id="return-remarks-hint" className="field-hint">If left blank, this is saved: “{DEFAULT_RETURN_REMARKS[condition]}”</p></div>
             {errorMessage}{footer('Confirm return')}
           </form>}
 

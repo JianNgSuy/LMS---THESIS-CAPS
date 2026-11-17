@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { MAX_ASSET_PHOTO_DATA_URL_LENGTH, addDaysISO, calibrationDueDate, durationToHours, formatDuration, REPORT_COLUMNS, buildReportRows, categoryTotals, inclusiveDateRange, lifecycleFlags, localDateISO, maxReturnHours, parseLocalDate, reportToCsv, type Asset, type LaboratoryRoom, type Usage } from './domain'
+import { MAX_ASSET_PHOTO_DATA_URL_LENGTH, DEFAULT_RETURN_REMARKS, returnRemarks, addDaysISO, calibrationDueDate, durationToHours, formatDuration, REPORT_COLUMNS, buildReportRows, categoryTotals, inclusiveDateRange, lifecycleFlags, localDateISO, maxReturnHours, parseLocalDate, reportToCsv, type Asset, type LaboratoryRoom, type Usage } from './domain'
 import { MockService } from './mock-service'
 import { createSeed } from './seed'
 
@@ -243,5 +243,13 @@ describe('usability helpers', () => {
     expect(addDaysISO('2026-11-17', 14)).toBe('2026-12-01')
     expect(addDaysISO('2026-12-25', 14)).toBe('2027-01-08')
     expect(calibrationDueDate({ lastCalibratedOn: '2024-02-29' })).toBe('2027-02-28')
+  })
+})
+
+describe('default return remarks', () => {
+  it('uses a remark matching the condition only when none is entered', () => {
+    expect(returnRemarks('Minor Wear', '   ')).toBe(DEFAULT_RETURN_REMARKS['Minor Wear'])
+    expect(returnRemarks('Needs Repair', '')).toMatch(/repair/i)
+    expect(returnRemarks('Serviceable / Good', ' Loose probe tip ')).toBe('Loose probe tip')
   })
 })
