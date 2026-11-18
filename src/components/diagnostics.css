@@ -23,3 +23,7 @@
 .diag-section-head { display: flex; justify-content: space-between; align-items: center; }
 .diag-empty, .diag-note { font-size: 12px; opacity: .75; margin-top: 8px; }
 .error-ref { display: block; font-size: 11px; opacity: .75; margin-top: 2px; font-family: ui-monospace, monospace; }
+.diag-card { overflow-x: auto; min-width: 0; }
+.diag-table { width: 100%; }
+.diag-table td, .diag-table th { white-space: normal; word-break: break-word; }
+.diag-table code { white-space: nowrap; }
