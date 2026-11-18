@@ -3,7 +3,7 @@ import { database, rpc, technician } from '../server/database.js'
 import { ApiError, checkOrigin, cookieToken, json, photoPayload, readJson, setTerminalCookie, textField } from '../server/http.js'
 import { reportCsv, reportPdf } from '../server/reports.js'
 import { trackingPayload, trackingRoom } from '../server/tracking.js'
-import { CATEGORIES, CONDITIONS, LABORATORIES, inclusiveDateRange, publicUsage, type Usage, type ReportRow } from '../src/lib/domain.js'
+import { CATEGORIES, CONDITIONS, LABORATORIES, STUDENT_ID_MESSAGE, inclusiveDateRange, isValidStudentId, normalizeStudentId, publicUsage, type Usage, type ReportRow } from '../src/lib/domain.js'
 
 export default async function handler(req: IncomingMessage & { body?: unknown }, res: ServerResponse) {
   res.setHeader('Cache-Control', 'private, no-store'); res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('Referrer-Policy', 'same-origin')
@@ -93,7 +93,8 @@ export default async function handler(req: IncomingMessage & { body?: unknown },
       const body = await readJson(req)
       if (path === 'checkout') {
         if (!CATEGORIES.includes(body.category as typeof CATEGORIES[number])) throw new ApiError(400, 'Choose a valid usage category.')
-        await rpc(student(), 'lms_checkout', { p_terminal_token: token, p_asset_id: textField(body.assetId, 'Asset ID', 100), p_student_id: textField(body.studentId, 'Student ID', 100), p_category: body.category })
+        if (typeof body.studentId !== 'string' || !isValidStudentId(body.studentId)) throw new ApiError(400, STUDENT_ID_MESSAGE)
+        await rpc(student(), 'lms_checkout', { p_terminal_token: token, p_asset_id: textField(body.assetId, 'Asset ID', 100), p_student_id: normalizeStudentId(body.studentId), p_category: body.category })
       } else if (path === 'return') {
         if (typeof body.hours !== 'number' || !Number.isFinite(body.hours) || body.hours <= 0 || body.hours > 1_000_000) throw new ApiError(400, 'Utilized hours must be a positive number up to 1,000,000.')
         if (!CONDITIONS.includes(body.condition as typeof CONDITIONS[number])) throw new ApiError(400, 'Choose a valid return condition.')

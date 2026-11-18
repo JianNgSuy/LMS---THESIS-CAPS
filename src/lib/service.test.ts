@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const auth = vi.hoisted(() => ({ signInWithPassword: vi.fn(), signOut: vi.fn() }))
 vi.mock('@supabase/supabase-js', () => ({ createClient: vi.fn(() => ({ auth })) }))
-import { closeLabSession, getLabSession, hasTechnicianAccess, isLabSessionClosePending, leaveTechnicianMode, onAccessError, service, signInTechnician } from './service'
+import { REQUEST_TIMEOUT_MS, closeLabSession, getLabSession, hasTechnicianAccess, isConnectionError, isLabSessionClosePending, leaveTechnicianMode, onAccessError, service, signInTechnician } from './service'
 import type { Asset } from './domain'
 
 const fetchMock = vi.fn<typeof fetch>()
@@ -64,7 +64,7 @@ describe('laboratory session client', () => {
     vi.stubGlobal('sessionStorage', { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => values.set(key, value), removeItem: (key: string) => values.delete(key) })
     await signInTechnician('technician', 'entered-password')
     fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch'))
-    await expect(closeLabSession()).rejects.toThrow('Failed to fetch')
+    await expect(closeLabSession()).rejects.toThrow('No connection to the laboratory server')
     expect(hasTechnicianAccess()).toBe(false)
     expect(isLabSessionClosePending()).toBe(true)
     expect(values.get('lms-terminal-close-pending')).toBe('1')
@@ -188,3 +188,23 @@ describe('private data and endpoint contracts', () => {
     expect(JSON.parse(String(fetchMock.mock.calls.at(-1)?.[1]?.body)).asset).not.toHaveProperty('photoDataUrl')
   })
 })
+
+describe('connection failures', () => {
+  it('replaces the raw browser error with a plain offline message', async () => {
+    fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    const error = await service.listAssets('student').catch(e => e)
+    expect(error).toMatchObject({ code: 'NETWORK', message: expect.stringContaining('No connection to the laboratory server') })
+    expect(isConnectionError(error)).toBe(true)
+  })
+
+  it('gives up after the request timeout instead of waiting forever', async () => {
+    vi.useFakeTimers()
+    try {
+      fetchMock.mockImplementationOnce((_url, init) => new Promise((_resolve, reject) => { init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError'))) }))
+      const pending = service.listAssets('student').catch(e => e)
+      await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS)
+      expect(await pending).toMatchObject({ code: 'TIMEOUT', message: expect.stringContaining('took too long') })
+    } finally { vi.useRealTimers() }
+  })
+})
+
