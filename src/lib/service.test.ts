@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const auth = vi.hoisted(() => ({ signInWithPassword: vi.fn(), signOut: vi.fn() }))
 vi.mock('@supabase/supabase-js', () => ({ createClient: vi.fn(() => ({ auth })) }))
-import { REQUEST_TIMEOUT_MS, closeLabSession, getLabSession, hasTechnicianAccess, isConnectionError, isLabSessionClosePending, leaveTechnicianMode, onAccessError, service, signInTechnician } from './service'
+import { REQUEST_TIMEOUT_MS, checkHealth, clearDiagnostics, describeError, recentDiagnostics, closeLabSession, getLabSession, hasTechnicianAccess, isConnectionError, isLabSessionClosePending, leaveTechnicianMode, onAccessError, service, signInTechnician } from './service'
 import type { Asset } from './domain'
 
 const fetchMock = vi.fn<typeof fetch>()
@@ -208,3 +208,25 @@ describe('connection failures', () => {
   })
 })
 
+
+describe('diagnostics in the browser', () => {
+  it('records failed requests with code and reference, and appends them to the message', async () => {
+    clearDiagnostics()
+    fetchMock.mockResolvedValueOnce(jsonResponse({ error: 'The laboratory database cannot be reached right now.', code: 'DB_UNAVAILABLE', requestId: 'req_0123456789' }, 503))
+    const error = await service.listAssets('student').catch((e: unknown) => e)
+    expect(describeError(error, '')).toBe('The laboratory database cannot be reached right now. (Code DB_UNAVAILABLE · Ref req_0123456789)')
+    expect(recentDiagnostics()[0]).toMatchObject({ method: 'GET', route: '/assets', status: 503, code: 'DB_UNAVAILABLE', requestId: 'req_0123456789' })
+  })
+  it('records network failures as NETWORK with status 0', async () => {
+    clearDiagnostics()
+    fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    await service.listAssets('student').catch(() => undefined)
+    expect(recentDiagnostics()[0]).toMatchObject({ status: 0, code: 'NETWORK' })
+  })
+  it('returns a down report instead of throwing when the health check cannot reach the API', async () => {
+    fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    await expect(checkHealth()).resolves.toMatchObject({ status: 'down', checks: [{ name: 'api', ok: false, code: 'NETWORK' }] })
+    fetchMock.mockResolvedValueOnce(jsonResponse({ status: 'down', time: 't', requestId: 'r', version: {}, checks: [{ name: 'database', ok: false, code: 'DB_UNAVAILABLE', detail: '' }] }, 503))
+    await expect(checkHealth()).resolves.toMatchObject({ status: 'down', checks: [{ code: 'DB_UNAVAILABLE' }] })
+  })
+})

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
-import { Activity, AlertTriangle, ArrowLeftRight, ArrowRight, ArrowUpRight, Boxes, CalendarDays, CheckCircle2, ChevronRight, CircleAlert, ClipboardCheck, Clock3, Download, Eye, FileText, FlaskConical, GraduationCap, Grid2X2, LayoutDashboard, List, ListTree, LoaderCircle, LockKeyhole, LogOut, MapPin, PanelLeft, Radio, Plus, RotateCcw, Search, ShieldCheck, Trash2, Wrench, X, type LucideIcon } from 'lucide-react'
+import { Activity, AlertTriangle, ArrowLeftRight, ArrowRight, ArrowUpRight, Boxes, CalendarDays, CheckCircle2, ChevronRight, CircleAlert, ClipboardCheck, Clock3, Download, Eye, FileText, FlaskConical, GraduationCap, Grid2X2, LayoutDashboard, List, ListTree, LoaderCircle, LockKeyhole, LogOut, MapPin, PanelLeft, Radio, Plus, RotateCcw, Search, ShieldCheck, Stethoscope, Trash2, Wrench, X, type LucideIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -10,17 +10,18 @@ import { WorkflowDialogs, type Workflow } from '@/components/WorkflowDialogs'
 import { TechnicianLogin } from '@/components/TechnicianLogin'
 import { RoomMap, type LocationRequest, type MapSelection } from '@/components/RoomMap'
 import { LocationTree, type RoomLocations, type TreeSelection } from '@/components/LocationTree'
-import { closeLabSession, getLabSession, hasTechnicianAccess, isLabSessionClosePending, leaveTechnicianMode, onAccessError, service, signInTechnician } from '@/lib/service'
+import { DiagnosticsPage, StatusLight, useHealth } from '@/components/Diagnostics'
+import { closeLabSession, describeError, getLabSession, hasTechnicianAccess, isLabSessionClosePending, leaveTechnicianMode, onAccessError, service, signInTechnician } from '@/lib/service'
 import { getUrgentAssets } from '@/lib/urgent'
 import { LABORATORIES, REPORT_COLUMNS, calendarDaysUntil, calibrationDueDate, lifecycleFlags, localDateISO, parseLocalDate, type Asset, type LaboratoryRoom, type Role, type Usage, type TechnicianUsage, type ReportRow } from '@/lib/domain'
 
-type Page = 'map' | 'dashboard' | 'equipment' | 'borrowing' | 'maintenance' | 'reports'
+type Page = 'map' | 'dashboard' | 'equipment' | 'borrowing' | 'maintenance' | 'reports' | 'diagnostics'
 type Filter = 'All equipment' | 'Available' | 'In Use' | 'In Transit / Out for Calibration' | 'Calibration Due'
 const roleLabels: Record<Role, string> = { student: 'Student', technician: 'Technician', auditor: 'Auditor' }
 const roleDescriptions: Record<Role, string> = { student: 'Student / Researcher', technician: 'Laboratory Technician / Admin', auditor: 'Accreditation Auditor' }
 const roleIcons: Record<Role, LucideIcon> = { student: GraduationCap, technician: ShieldCheck, auditor: ClipboardCheck }
 const pages: { id: Page; name: string; icon: LucideIcon }[] = [
-  { id: 'dashboard', name: 'Overview', icon: LayoutDashboard }, { id: 'map', name: 'Room tracking', icon: MapPin }, { id: 'equipment', name: 'Equipment inventory', icon: Boxes }, { id: 'borrowing', name: 'Borrowing & returns', icon: ArrowLeftRight }, { id: 'maintenance', name: 'Lifecycle & maintenance', icon: Wrench }, { id: 'reports', name: 'Utilization reports', icon: FileText },
+  { id: 'dashboard', name: 'Overview', icon: LayoutDashboard }, { id: 'map', name: 'Room tracking', icon: MapPin }, { id: 'equipment', name: 'Equipment inventory', icon: Boxes }, { id: 'borrowing', name: 'Borrowing & returns', icon: ArrowLeftRight }, { id: 'maintenance', name: 'Lifecycle & maintenance', icon: Wrench }, { id: 'reports', name: 'Utilization reports', icon: FileText }, { id: 'diagnostics', name: 'Diagnostics', icon: Stethoscope },
 ]
 const dateText = (date: string) => parseLocalDate(date).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
 const timestampText = (date: string) => new Date(date).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
@@ -78,7 +79,8 @@ export default function App() {
   const assets = allAssets.filter(asset => asset.room === selectedRoom)
   const canEdit = role === 'technician'
   const canReport = role !== 'student'
-  const nav = pages.filter(item => role === 'student' ? !['maintenance', 'reports'].includes(item.id) : role === 'auditor' ? !['equipment', 'borrowing'].includes(item.id) : true)
+  const nav = pages.filter(item => role === 'student' ? !['maintenance', 'reports', 'diagnostics'].includes(item.id) : role === 'auditor' ? !['equipment', 'borrowing', 'diagnostics'].includes(item.id) : true)
+  const health = useHealth()
 
   const activateRole = useCallback((next: Role) => {
     accessGeneration.current += 1
@@ -144,7 +146,7 @@ export default function App() {
     let active = true
     const generation = accessGeneration.current
     setLoading(true)
-    refresh().catch(e => { if (active && generation === accessGeneration.current) setLoadError(e instanceof Error ? e.message : 'Unable to load laboratory records.') }).finally(() => { if (active && generation === accessGeneration.current) setLoading(false) })
+    refresh().catch(e => { if (active && generation === accessGeneration.current) setLoadError(describeError(e, 'Unable to load laboratory records.')) }).finally(() => { if (active && generation === accessGeneration.current) setLoading(false) })
     return () => { active = false }
   }, [role, refresh, sessionStatus])
   useEffect(() => {
@@ -165,7 +167,7 @@ export default function App() {
     // An end date before the start date is shown as a field error; no report is requested until it is fixed.
     if (rangeInvalid) { setReportRows([]); setReportError(''); setReportLoading(false); return }
     setReportLoading(true); setReportError(''); setReportRows([])
-    service.reports(role, from, to, selectedRoom).then(rows => { if (active && generation === accessGeneration.current) setReportRows(rows) }).catch(e => { if (active && generation === accessGeneration.current) setReportError(e instanceof Error ? e.message : 'Unable to generate report.') }).finally(() => { if (active && generation === accessGeneration.current) setReportLoading(false) })
+    service.reports(role, from, to, selectedRoom).then(rows => { if (active && generation === accessGeneration.current) setReportRows(rows) }).catch(e => { if (active && generation === accessGeneration.current) setReportError(describeError(e, 'Unable to generate report.')) }).finally(() => { if (active && generation === accessGeneration.current) setReportLoading(false) })
     return () => { active = false }
   }, [role, page, canReport, from, to, rangeInvalid, revision, selectedRoom, sessionStatus])
 
@@ -226,7 +228,7 @@ export default function App() {
     const generation = accessGeneration.current
     setLoading(true)
     try { await refresh() }
-    catch (cause) { if (generation === accessGeneration.current) setLoadError(cause instanceof Error ? cause.message : 'Unable to load laboratory records.') }
+    catch (cause) { if (generation === accessGeneration.current) setLoadError(describeError(cause, 'Unable to load laboratory records.')) }
     finally { if (generation === accessGeneration.current) setLoading(false) }
   }
   function openAssetAction(asset: Asset) {
@@ -253,8 +255,8 @@ export default function App() {
   const returnOverdue = (a: Asset) => a.status === 'In Transit / Out for Calibration' && !!a.estimatedReturn && calendarDaysUntil(a.estimatedReturn, parseLocalDate(today)) < 0
   const checkoutWarning = (a: Asset) => canEdit && a.status === 'Available' && isCalibrationDue(a)
   const shown = page === 'dashboard' && role !== 'auditor' && !query && filter === 'All equipment' ? filtered.slice(0, 6) : filtered
-  const title = page === 'map' ? 'Room tracking' : page === 'dashboard' ? role === 'auditor' ? `${selectedRoom} compliance overview` : `${selectedRoom} overview` : page === 'equipment' ? 'Equipment inventory' : page === 'borrowing' ? 'Borrowing & returns' : page === 'maintenance' ? 'Lifecycle & maintenance' : 'Accreditation & utilization reports'
-  const subtitle = page === 'map' ? 'Equipment positions, shelf contents and movement in one workspace.' : page === 'dashboard' ? `${available.length} of ${assets.length} instruments available today${inUse.length ? ` · ${inUse.length} in use` : ''}.` : page === 'equipment' ? `${assets.length} serialized instruments in ${selectedRoom}.` : page === 'borrowing' ? 'Return equipment and keep its utilization history up to date.' : page === 'maintenance' ? 'Keep calibration schedules and equipment lifecycles on track.' : 'Review and export the five-column laboratory utilization report.'
+  const title = page === 'map' ? 'Room tracking' : page === 'dashboard' ? role === 'auditor' ? `${selectedRoom} compliance overview` : `${selectedRoom} overview` : page === 'equipment' ? 'Equipment inventory' : page === 'borrowing' ? 'Borrowing & returns' : page === 'maintenance' ? 'Lifecycle & maintenance' : page === 'diagnostics' ? 'Diagnostics' : 'Accreditation & utilization reports'
+  const subtitle = page === 'map' ? 'Equipment positions, shelf contents and movement in one workspace.' : page === 'dashboard' ? `${available.length} of ${assets.length} instruments available today${inUse.length ? ` · ${inUse.length} in use` : ''}.` : page === 'equipment' ? `${assets.length} serialized instruments in ${selectedRoom}.` : page === 'borrowing' ? 'Return equipment and keep its utilization history up to date.' : page === 'maintenance' ? 'Keep calibration schedules and equipment lifecycles on track.' : page === 'diagnostics' ? 'System health, version, recent errors and the error-code guide.' : 'Review and export the five-column laboratory utilization report.'
 
   function selectTerm(value: string) {
     setTerm(value)
@@ -273,7 +275,7 @@ export default function App() {
       document.body.appendChild(a); a.click(); a.remove()
       setTimeout(() => URL.revokeObjectURL(url), 1000)
       setToast({ text: `Utilization ${format.toUpperCase()} report downloaded.` })
-    } catch (cause) { if (generation === accessGeneration.current) setToast({ text: cause instanceof Error ? cause.message : 'Unable to export the report.', error: true }) }
+    } catch (cause) { if (generation === accessGeneration.current) setToast({ text: describeError(cause, 'Unable to export the report.'), error: true }) }
     finally { if (generation === accessGeneration.current) setExportingReport(null) }
   }
 
@@ -294,7 +296,7 @@ export default function App() {
     <div className="workspace"><header className="topbar no-print"><div className="header-context flex items-center gap-3"><div className="breadcrumb"><span>Workspace</span><ChevronRight size={12} /><strong>{pages.find(p => p.id === page)?.name}</strong></div></div><div className="header-controls"><div className="room-switch"><label htmlFor="laboratory-room">Room</label><select id="laboratory-room" className="native-select" value={selectedRoom} onChange={e => selectRoom(e.target.value as LaboratoryRoom)}>{LABORATORIES.map(room => <option key={room} value={room}>{room}</option>)}</select></div></div></header>
       <main id="main-content" className={`page ${page === 'map' ? 'map-page' : ''}`}>
         <div className="page-heading"><div><h1>{title}</h1><p>{subtitle}</p></div><div className="page-tools">{canEdit && page === 'equipment' ? <Button onClick={() => setWorkflow({ type: 'add' })}><Plus size={15} /> Add equipment</Button> : page !== 'reports' ? <span className="date-label"><CalendarDays size={13} />{dateText(today)}</span> : null}</div></div>
-        {loading ? <div className="skeleton-grid" role="status" aria-label="Loading laboratory records">{Array.from({ length: 6 }, (_, i) => <div key={i} className="skeleton-card" />)}</div> : loadError ? <div className="empty-state" role="alert"><h3>Unable to load records</h3><p>{loadError}</p><Button variant="outline" onClick={() => { void retryRecords() }}>Try again</Button></div> : <>
+        {page === 'diagnostics' && canEdit ? <DiagnosticsPage /> : loading ? <div className="skeleton-grid" role="status" aria-label="Loading laboratory records">{Array.from({ length: 6 }, (_, i) => <div key={i} className="skeleton-card" />)}</div> : loadError ? <div className="empty-state" role="alert"><h3>Unable to load records</h3><p>{loadError}</p><Button variant="outline" onClick={() => { void retryRecords() }}>Try again</Button>{canEdit && <Button variant="ghost" onClick={() => navigate('diagnostics')}>Open diagnostics</Button>}</div> : <>
           {page === 'dashboard' && <div className="stats-grid"><Stat title="Total equipment" value={assets.length} /><Stat title="Available" value={available.length} tone="good" /><Stat title="In use" value={inUse.length} /><Stat title={role === 'student' ? 'Out for calibration' : 'Needs attention'} value={role === 'student' ? inTransit.length : flagged.length} tone="warn" /></div>}
           {(page === 'dashboard' || page === 'maintenance') && canReport && flagged.length > 0 && <div className="maintenance-banner"><div className="flex items-center gap-3"><div className="banner-icon"><Wrench size={17} strokeWidth={1.7} /></div><div><div className="text-[12px] font-semibold text-[#6d754b]">Lifecycle & maintenance alerts</div><div className="banner-text">{calibrationCount} calibration due · {replacementCount} replacement recommended · {inTransit.length} out for calibration</div></div></div>{page !== 'maintenance' && <Button variant="ghost" className="h-8 shrink-0 text-[10px] text-[#81894d]" onClick={() => navigate('maintenance')}>Review alerts <ArrowRight size={13} /></Button>}</div>}
           {page === 'map' ? <RoomMap key={selectedRoom + role} room={selectedRoom} role={role} assets={assets} onInspect={asset => setWorkflow({ type: 'details', asset })} request={locationRequest} onSelectionChange={setMapSelection} onSnapshot={storeLocations} /> : page === 'reports' && canReport ? <>
@@ -312,7 +314,7 @@ export default function App() {
         <footer className="footer-note no-print"><span><LockKeyhole size={10} /> {canEdit ? 'Student ID linkage is visible in the technician view.' : 'Student identities are excluded from this view.'}</span></footer>
       </main>
     </div>
-    <div className="workbench-status no-print"><span><Radio size={12} /> {selectedRoom} · {roleLabels[role]} workspace</span></div>{!loading && !loadError && <UrgentPanel key={selectedRoom + (page === 'map' ? 'map' : 'general')} compact={page === 'map'} assets={assets} room={selectedRoom} today={today} onSelect={asset => setWorkflow({ type: 'details', asset })} onAction={canEdit ? (asset, action) => setWorkflow({ type: action, asset }) : undefined} />}
+    <div className="workbench-status no-print"><span><Radio size={12} /> {selectedRoom} · {roleLabels[role]} workspace</span><StatusLight report={health.report} /></div>{!loading && !loadError && <UrgentPanel key={selectedRoom + (page === 'map' ? 'map' : 'general')} compact={page === 'map'} assets={assets} room={selectedRoom} today={today} onSelect={asset => setWorkflow({ type: 'details', asset })} onAction={canEdit ? (asset, action) => setWorkflow({ type: action, asset }) : undefined} />}
     <WorkflowDialogs workflow={workflow} onClose={() => setWorkflow(null)} onOpenWorkflow={setWorkflow} role={role} assets={allAssets} history={history} onSuccess={success} onRefresh={refresh} defaultRoom={selectedRoom} />
     <Dialog open={pendingRole !== null} onOpenChange={open => { if (!open) { loginAttempt.current += 1; void leaveTechnicianMode(); setPendingRole(null) } }}><DialogContent className="sm:max-w-[430px]"><DialogHeader><DialogTitle>Technician sign-in required</DialogTitle><DialogDescription>{pendingRole === 'auditor' ? 'Sign in as a technician to open the read-only compliance view.' : 'Re-enter technician credentials to manage equipment and view private student records.'}</DialogDescription></DialogHeader><TechnicianLogin compact onSignIn={authenticate} /></DialogContent></Dialog>
     {toast && <div key={toast.text} className={`toast-message no-print ${toast.error ? 'error' : ''}`} role="status">{toast.error ? <CircleAlert size={16} className="shrink-0" /> : <CheckCircle2 size={16} className="shrink-0 toast-icon-success" />}{toast.text}<button className="ml-3" aria-label="Dismiss notification" onClick={() => setToast(null)}><X size={13} /></button></div>}

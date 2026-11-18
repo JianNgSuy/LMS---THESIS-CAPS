@@ -87,3 +87,17 @@ The frontend service tests cover privacy projection, generation guards for delay
 - [Frontend API/auth boundary](../src/lib/service.ts), [Node route handler](../api/index.ts), and [database adapter](../server/database.ts): trace each UI action to its authorization and database call.
 
 Record the reviewed Git commit, target Supabase project, applied migration, and Vercel deployment together when deploying. Reverting application code does not erase or automatically reverse persisted database records. Keep the optional development seed out of an operating laboratory database.
+
+## Diagnostics (Module 9)
+
+| Diagnostic | Where to read it | What it tells you |
+| --- | --- | --- |
+| Status light | Bottom status bar on every page (all roles) | Green **System Online · N ms · commit**: API and database answered the health check. Red **System Fault · CODE**: the first failed check and its code. Re-checked every 60 s and when the browser goes online/offline. |
+| Sign-in status line | Under the sign-in card | Tells a wrong password apart from a server fault before anyone signs in. |
+| `GET /api/health` | Browser address bar or `curl`; no sign-in needed | `{status, requestId, version{app, commit, branch, deployment, environment, region, node}, checks[]}`. `config` checks the two Supabase variables; `database` calls `lms_terminal_status` with a dummy token and passes only when the database refuses it with `TERMINAL_LOCKED`. HTTP 200 when all pass, 503 otherwise. Returns no data and no keys. |
+| Error code + reference | End of every error message, e.g. `(Code DB_UNAVAILABLE · Ref req_1a2b3c4d5e)` | `code` is in every JSON error body; `requestId` is in the body and the `X-Request-Id` header. |
+| Diagnostics page | Technician view → **Diagnostics** | Health checks with timings, version, the last 25 errors this browser saw (time, route, HTTP status, code, reference), the error-code guide, and **Copy diagnostic report** (JSON for a support ticket). It stays available when records fail to load. |
+| Server log line | Vercel → Project → Logs, search the reference | One JSON line per API request: `{t, level, svc:"lms-api", requestId, method, route, status, ms, code, dbCode, vercelId}`. `dbCode` is the PostgreSQL SQLSTATE or PostgREST code. 4xx log as warn, 5xx as error. |
+| Database job watchdog | Supabase SQL: `select * from cron.job_run_details order by start_time desc limit 5` | Whether the daily `lms-daily-lifecycle-check` ran and succeeded. |
+
+Error codes: `NETWORK`, `TIMEOUT` (browser only); `TERMINAL_LOCKED`, `TECHNICIAN_REQUIRED`, `BAD_ORIGIN`, `VALIDATION`, `INVALID_JSON`, `UNSUPPORTED_MEDIA`, `PAYLOAD_TOO_LARGE`, `NOT_FOUND`, `CONFLICT`, `METHOD_NOT_ALLOWED`, `CONFIG_MISSING`, `DB_UNAVAILABLE`, `DB_ERROR`, `INTERNAL`. Meanings and actions are in [server/diagnostics.ts](../server/diagnostics.ts) and on the Diagnostics page.

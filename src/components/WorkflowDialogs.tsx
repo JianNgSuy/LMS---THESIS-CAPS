@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
 import { AlertTriangle, ArrowRight, CalendarDays, Check, LoaderCircle, Package, Upload, Wrench, X } from 'lucide-react'
 import { CATEGORIES, CONDITIONS, LABORATORIES, addDaysISO, calendarDaysUntil, calibrationDueDate, durationToHours, formatDuration, isValidStudentId, lifecycleFlags, localDateISO, maxReturnHours, parseLocalDate, STUDENT_ID_MESSAGE, type Asset, type Category, type Condition, type LaboratoryRoom, type Role, type TechnicianUsage, type Usage } from '../lib/domain'
-import { isConnectionError, service } from '../lib/service'
+import { describeError, errorReference, isConnectionError, service } from '../lib/service'
 import { PHOTO_ACCEPT, normalizeEquipmentPhoto } from '../lib/photo'
 import { Button } from './ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from './ui/dialog'
@@ -143,8 +143,8 @@ function WorkflowDialog({ workflow, onClose, onOpenWorkflow, role, assets, histo
       if (isConnectionError(cause) && workflow.type !== 'details') {
         // The server may have saved the change before the connection failed: reload so the screen matches the database.
         const refreshed = await onRefresh?.().then(() => true, () => false)
-        setError(`${(cause as Error).message} The change may already be saved${refreshed ? '; the equipment list has been refreshed, so check its status before trying again' : ', so check the equipment status before trying again'}.`)
-      } else setError(cause instanceof Error ? cause.message : 'This action could not be completed. Please try again.')
+        setError(`${(cause as Error).message} (${errorReference(cause)}) The change may already be saved${refreshed ? '; the equipment list has been refreshed, so check its status before trying again' : ', so check the equipment status before trying again'}.`)
+      } else setError(describeError(cause, 'This action could not be completed. Please try again.'))
     } finally {
       busyRef.current = false
       setBusy(false)
