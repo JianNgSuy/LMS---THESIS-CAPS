@@ -2,10 +2,14 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { database, rpc, technician } from '../server/database.js'
 import { ApiError, checkOrigin, cookieToken, json, photoPayload, readJson, setTerminalCookie, textField } from '../server/http.js'
 import { reportCsv, reportPdf } from '../server/reports.js'
+import { codeForStatus, logRequest, newRequestId, versionInfo } from '../server/diagnostics.js'
 import { trackingPayload, trackingRoom } from '../server/tracking.js'
 import { CATEGORIES, CONDITIONS, LABORATORIES, STUDENT_ID_MESSAGE, inclusiveDateRange, isValidStudentId, normalizeStudentId, publicUsage, type Usage, type ReportRow } from '../src/lib/domain.js'
 
 export default async function handler(req: IncomingMessage & { body?: unknown }, res: ServerResponse) {
+  const requestId = newRequestId(), started = Date.now()
+  let errorCode: string | undefined, dbCode: string | undefined
+  res.setHeader('X-Request-Id', requestId)
   res.setHeader('Cache-Control', 'private, no-store'); res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('Referrer-Policy', 'same-origin')
   const url = new URL(req.url ?? '/api', `http://${req.headers.host ?? 'localhost'}`)
   const path = url.searchParams.get('route')?.replace(/^\/+/, '') ?? url.pathname.replace(/^\/api\/?/, '')
@@ -23,6 +27,7 @@ export default async function handler(req: IncomingMessage & { body?: unknown },
   try {
     if (!['GET', 'POST', 'DELETE'].includes(method)) { res.setHeader('Allow', 'GET, POST, DELETE'); throw new ApiError(405, 'This request method is not supported.') }
     if (method !== 'GET' && path !== 'tracking/ingest') checkOrigin(req)
+    if (path === 'health' && method === 'GET') return json(res, ...await health(req, requestId))
     if (path === 'tracking/ingest' && method === 'POST') {
       const match = /^Bearer ([0-9a-f]{64})$/.exec(req.headers.authorization ?? '')
       if (!match) throw new ApiError(401, 'A gateway credential is required.')
@@ -115,7 +120,35 @@ export default async function handler(req: IncomingMessage & { body?: unknown },
     }
     throw new ApiError(404, 'This laboratory action could not be found.')
   } catch (error) {
-    if (error instanceof ApiError) return json(res, error.status, { error: error.message, code: error.code })
-    return json(res, 500, { error: 'The laboratory request could not be completed. Please try again.' })
+    if (error instanceof ApiError) {
+      errorCode = error.code ?? codeForStatus(error.status); dbCode = error.dbCode
+      return json(res, error.status, { error: error.message, code: errorCode, requestId })
+    }
+    errorCode = 'INTERNAL'; dbCode = error instanceof Error ? error.name : undefined
+    return json(res, 500, { error: 'The laboratory request could not be completed. Please try again.', code: errorCode, requestId })
+  } finally {
+    logRequest({ requestId, method, route: path || '/', status: res.statusCode, ms: Date.now() - started, code: errorCode, dbCode, vercelId: req.headers['x-vercel-id'] as string | undefined })
   }
+}
+
+/** Public health check: no data, no secrets. Reached from the sign-in screen, the status bar and the Diagnostics page. */
+async function health(req: IncomingMessage, requestId: string): Promise<[number, unknown]> {
+  const configured = Boolean(process.env.SUPABASE_URL && process.env.SUPABASE_PUBLISHABLE_KEY)
+  const checks: { name: string; ok: boolean; ms?: number; code?: string; detail: string }[] = [
+    { name: 'config', ok: configured, code: configured ? undefined : 'CONFIG_MISSING', detail: configured ? 'Supabase URL and publishable key are set.' : 'SUPABASE_URL or SUPABASE_PUBLISHABLE_KEY is missing.' },
+  ]
+  if (configured) {
+    const t0 = Date.now()
+    try {
+      // A dummy terminal token must be refused with TERMINAL_LOCKED: that proves the database, the RPC and its grants all answer.
+      await rpc(database(), 'lms_terminal_status', { p_terminal_token: '0'.repeat(64) })
+      checks.push({ name: 'database', ok: false, ms: Date.now() - t0, code: 'DB_ERROR', detail: 'The dummy terminal token was accepted; check lms_terminal_status.' })
+    } catch (error) {
+      const ok = error instanceof ApiError && error.code === 'TERMINAL_LOCKED'
+      const code = ok ? undefined : error instanceof ApiError ? error.code ?? codeForStatus(error.status) : 'INTERNAL'
+      checks.push({ name: 'database', ok, ms: Date.now() - t0, code, detail: ok ? 'Supabase answered and the terminal gate refused a dummy token as expected.' : `Database check failed${error instanceof ApiError && error.dbCode ? ` (SQLSTATE ${error.dbCode})` : ''}.` })
+    }
+  }
+  const ok = checks.every(check => check.ok)
+  return [ok ? 200 : 503, { status: ok ? 'ok' : 'down', time: new Date().toISOString(), requestId, version: versionInfo(req), checks }]
 }

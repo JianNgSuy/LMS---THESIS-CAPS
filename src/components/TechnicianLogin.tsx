@@ -3,7 +3,9 @@ import { AlertTriangle, ArrowRight, FlaskConical, LoaderCircle, LockKeyhole } fr
 import { Button } from './ui/button'
 import { Input } from './ui/input'
 import { Label } from './ui/label'
+import { describeError } from '@/lib/service'
 import './technician-login.css'
+import { SignInStatus } from './Diagnostics'
 
 type TechnicianLoginProps = {
   onSignIn: (username: string, password: string) => Promise<void>
@@ -26,7 +28,7 @@ export function TechnicianLogin({ onSignIn, message, compact = false }: Technici
     setBusy(true)
     setError('')
     try { await onSignIn(username, password); setPassword('') }
-    catch (cause) { setError(cause instanceof Error ? cause.message : 'Unable to sign in. Please try again.'); setPassword('') }
+    catch (cause) { setError(describeError(cause, 'Unable to sign in. Please try again.')); setPassword('') }
     finally { busyRef.current = false; setBusy(false) }
   }
 
@@ -40,7 +42,7 @@ export function TechnicianLogin({ onSignIn, message, compact = false }: Technici
         {error && <p className="form-error" role="alert"><AlertTriangle className="size-4" aria-hidden="true" />{error}</p>}
         <Button className="login-submit" type="submit" disabled={busy}>{busy ? <LoaderCircle className="size-4 animate-spin" aria-hidden="true" /> : <LockKeyhole className="size-4" aria-hidden="true" />}{busy ? 'Signing in…' : compact ? 'Sign in as technician' : 'Sign in & unlock laboratory'}{!busy && <ArrowRight className="size-4" aria-hidden="true" />}</Button>
       </form>
-      {!compact && <p className="login-footer">V313 & V302A · Laboratory Equipment Room · Equipment management & room tracking</p>}
+      {!compact && <><p className="login-footer">V313 & V302A · Laboratory Equipment Room · Equipment management & room tracking</p><SignInStatus /></>}
     </div>
   </div>
 }
