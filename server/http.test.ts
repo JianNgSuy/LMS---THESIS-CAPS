@@ -12,6 +12,9 @@ describe('request body and equipment photo boundaries', () => {
     await expect(readJson(jsonRequest('{broken'))).rejects.toMatchObject({ status: 400 })
     for (const value of [null, [], '42', '"text"']) await expect(readJson(jsonRequest(value))).rejects.toMatchObject({ status: 400 })
     await expect(readJson(jsonRequest({}, 'text/plain'))).rejects.toMatchObject({ status: 415 })
+    // Vercel's lazily parsed req.body throws on malformed JSON.
+    const vercelBroken = Object.defineProperty(Object.assign(Readable.from([]), { headers: { 'content-type': 'application/json' } }), 'body', { get() { throw new SyntaxError('Unexpected end of JSON input') } }) as IncomingMessage & { body?: unknown }
+    await expect(readJson(vercelBroken)).rejects.toMatchObject({ status: 400, message: 'The request contains invalid JSON.' })
   })
 
   it('enforces the payload limit for both parsed and streamed request bodies', async () => {

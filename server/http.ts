@@ -23,7 +23,9 @@ export function checkOrigin(req: IncomingMessage) {
 }
 export async function readJson(req: IncomingMessage & { body?: unknown }): Promise<Record<string, unknown>> {
   if (!req.headers['content-type']?.startsWith('application/json')) throw new ApiError(415, 'Send this request as JSON.')
-  let value: unknown = req.body
+  let value: unknown
+  // On Vercel, reading req.body parses the JSON and throws on a malformed body.
+  try { value = req.body } catch { throw new ApiError(400, 'The request contains invalid JSON.') }
   if (value === undefined) {
     const chunks: Buffer[] = []; let bytes = 0
     for await (const chunk of req) {

@@ -5,6 +5,11 @@ export type Condition = 'Serviceable / Good' | 'Minor Wear' | 'Needs Repair'
 export const LABORATORIES = ['V313', 'V302A'] as const
 export type LaboratoryRoom = (typeof LABORATORIES)[number]
 export const MAX_ASSET_PHOTO_DATA_URL_LENGTH = 500_000
+/** DLSU student number (8 digits), optionally with the 2-6 letter prefix used on older lab records (e.g. ABCD-12345678). */
+export const STUDENT_ID_PATTERN = /^(?:[A-Z]{2,6}-)?\d{8}$/
+export const STUDENT_ID_MESSAGE = 'Enter a valid student ID: 8 digits, e.g. 12345678.'
+export function normalizeStudentId(value: string) { return value.trim().toUpperCase() }
+export function isValidStudentId(value: string) { return STUDENT_ID_PATTERN.test(normalizeStudentId(value)) }
 
 export interface Asset {
   id: string

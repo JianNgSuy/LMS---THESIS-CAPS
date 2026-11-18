@@ -8,6 +8,10 @@ export class ServiceError extends Error {
   constructor(message: string, public readonly status: number, public readonly code?: string) { super(message); this.name = 'ServiceError' }
 }
 
+export const REQUEST_TIMEOUT_MS = 15_000
+/** The request may have reached the server even though no answer came back. */
+export function isConnectionError(error: unknown) { return error instanceof ServiceError && (error.code === 'NETWORK' || error.code === 'TIMEOUT') }
+
 let authClient: SupabaseClient | undefined
 let accessToken: string | null = null
 let authGeneration = 0
@@ -54,7 +58,16 @@ async function request(path: string, init: RequestInit = {}, token: string | nul
   const headers = new Headers(init.headers)
   if (init.body) headers.set('Content-Type', 'application/json')
   if (token) headers.set('Authorization', `Bearer ${token}`)
-  const response = await fetch(`/api${path}`, { ...init, headers, credentials: 'same-origin', cache: 'no-store' })
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
+  let response: Response
+  try {
+    response = await fetch(`/api${path}`, { ...init, headers, credentials: 'same-origin', cache: 'no-store', signal: controller.signal })
+  } catch {
+    throw controller.signal.aborted
+      ? new ServiceError('The laboratory server took too long to answer. Check the network and try again.', 0, 'TIMEOUT')
+      : new ServiceError('No connection to the laboratory server. Check the network and try again.', 0, 'NETWORK')
+  } finally { clearTimeout(timer) }
   checkGeneration(generation)
   if (!response.ok) return responseError(response, generation)
   return response

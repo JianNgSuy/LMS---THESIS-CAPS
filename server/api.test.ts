@@ -145,7 +145,7 @@ describe('terminal authorization and private API responses', () => {
 
 describe('mutation boundaries and request validation', () => {
   it.each(['https://other.example', 'https://lab.example.attacker.example', 'null', ''])('rejects untrusted or missing action origins before any database call (%s)', async origin => {
-    const result = await request('checkout', { method: 'POST', headers: { origin }, body: { assetId: 'V313-001', studentId: 'PRIVATE-123', category: 'Instructional' } })
+    const result = await request('checkout', { method: 'POST', headers: { origin }, body: { assetId: 'V313-001', studentId: 'abcd-20261234', category: 'Instructional' } })
     expect(result.status).toBe(403)
     expect(result.json().code).toBe('BAD_ORIGIN')
     expect(mocks.database).not.toHaveBeenCalled()
@@ -153,11 +153,18 @@ describe('mutation boundaries and request validation', () => {
   })
 
   it('sends student checkout only through its token-gated RPC and does not echo the student ID', async () => {
-    const result = await request('checkout', { method: 'POST', body: { assetId: 'V313-001', studentId: 'PRIVATE-123', category: 'Thesis/Research' } })
+    const result = await request('checkout', { method: 'POST', body: { assetId: 'V313-001', studentId: 'abcd-20261234', category: 'Thesis/Research' } })
     expect(result.status).toBe(200)
     expect(result.json()).toEqual({ ok: true })
-    expect(result.text()).not.toContain('PRIVATE-123')
-    expect(mocks.rpc).toHaveBeenCalledWith(anonymousClient, 'lms_checkout', { p_terminal_token: terminalToken, p_asset_id: 'V313-001', p_student_id: 'PRIVATE-123', p_category: 'Thesis/Research' })
+    expect(result.text()).not.toContain('abcd-20261234')
+    expect(mocks.rpc).toHaveBeenCalledWith(anonymousClient, 'lms_checkout', { p_terminal_token: terminalToken, p_asset_id: 'V313-001', p_student_id: 'ABCD-20261234', p_category: 'Thesis/Research' })
+  })
+
+  it.each(['', '1234', '1'.repeat(101), '12345678x', 'DROP TABLE', 42])('rejects an invalid student ID before checkout (%s)', async studentId => {
+    const result = await request('checkout', { method: 'POST', body: { assetId: 'V313-001', studentId, category: 'Instructional' } })
+    expect(result.status).toBe(400)
+    expect(result.json().error).toContain('valid student ID')
+    expect(mocks.rpc).not.toHaveBeenCalled()
   })
 
   it.each([0, -1, Infinity, NaN, 1_000_001])('rejects invalid utilized hours before mutation (%s)', async hours => {

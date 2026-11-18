@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
 import { AlertTriangle, ArrowRight, CalendarDays, Check, LoaderCircle, Package, Upload, Wrench, X } from 'lucide-react'
-import { CATEGORIES, CONDITIONS, LABORATORIES, addDaysISO, calendarDaysUntil, calibrationDueDate, durationToHours, formatDuration, lifecycleFlags, localDateISO, maxReturnHours, parseLocalDate, type Asset, type Category, type Condition, type LaboratoryRoom, type Role, type TechnicianUsage, type Usage } from '../lib/domain'
-import { service } from '../lib/service'
+import { CATEGORIES, CONDITIONS, LABORATORIES, addDaysISO, calendarDaysUntil, calibrationDueDate, durationToHours, formatDuration, isValidStudentId, lifecycleFlags, localDateISO, maxReturnHours, parseLocalDate, STUDENT_ID_MESSAGE, type Asset, type Category, type Condition, type LaboratoryRoom, type Role, type TechnicianUsage, type Usage } from '../lib/domain'
+import { isConnectionError, service } from '../lib/service'
 import { PHOTO_ACCEPT, normalizeEquipmentPhoto } from '../lib/photo'
 import { Button } from './ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from './ui/dialog'
@@ -22,6 +22,8 @@ type WorkflowDialogsProps = {
   assets: Asset[]
   history: (Usage | TechnicianUsage)[]
   onSuccess: (message: string) => Promise<void>
+  /** Reloads assets and history so the screen matches the database. */
+  onRefresh?: () => Promise<void>
   defaultRoom?: LaboratoryRoom
 }
 
@@ -61,11 +63,12 @@ export function WorkflowDialogs(props: WorkflowDialogsProps) {
   return <WorkflowDialog key={key} {...props} workflow={props.workflow} />
 }
 
-function WorkflowDialog({ workflow, onClose, onOpenWorkflow, role, assets, history, onSuccess, defaultRoom = 'V313' }: WorkflowDialogsProps & { workflow: NonNullable<Workflow> }) {
+function WorkflowDialog({ workflow, onClose, onOpenWorkflow, role, assets, history, onSuccess, onRefresh, defaultRoom = 'V313' }: WorkflowDialogsProps & { workflow: NonNullable<Workflow> }) {
   const asset = 'asset' in workflow ? workflow.asset : undefined
   const today = localDateISO()
   const [busy, setBusy] = useState(false)
   const busyRef = useRef(false)
+  const cancelledRef = useRef(false)
   const [error, setError] = useState('')
   const [borrowerId, setBorrowerId] = useState('')
   const [usedHours, setUsedHours] = useState('')
@@ -132,10 +135,16 @@ function WorkflowDialog({ workflow, onClose, onOpenWorkflow, role, assets, histo
     setError('')
     try {
       await action()
+      if (cancelledRef.current) { void onRefresh?.().catch(() => undefined); return }
       await onSuccess(success)
       onClose()
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'This action could not be completed. Please try again.')
+      if (cancelledRef.current) { void onRefresh?.().catch(() => undefined); return }
+      if (isConnectionError(cause) && workflow.type !== 'details') {
+        // The server may have saved the change before the connection failed: reload so the screen matches the database.
+        const refreshed = await onRefresh?.().then(() => true, () => false)
+        setError(`${(cause as Error).message} The change may already be saved${refreshed ? '; the equipment list has been refreshed, so check its status before trying again' : ', so check the equipment status before trying again'}.`)
+      } else setError(cause instanceof Error ? cause.message : 'This action could not be completed. Please try again.')
     } finally {
       busyRef.current = false
       setBusy(false)
@@ -146,7 +155,7 @@ function WorkflowDialog({ workflow, onClose, onOpenWorkflow, role, assets, histo
     event.preventDefault()
     if (!asset) return
     if (!borrowerId.trim()) { setError('Enter a student ID to continue.'); return }
-    if (borrowerId.trim().length > 100) { setError('Student ID must be 100 characters or fewer.'); return }
+    if (!isValidStudentId(borrowerId)) { setError(STUDENT_ID_MESSAGE); return }
     const submitter = (event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null
     const selected = submitter?.value || 'Instructional'
     const category = CATEGORIES.includes(selected as Category) ? selected as Category : 'Instructional'
@@ -209,9 +218,14 @@ function WorkflowDialog({ workflow, onClose, onOpenWorkflow, role, assets, histo
     void perform(() => service.saveAsset(role, draft), `${draft.id.trim()} ${workflow.type === 'add' ? 'added to inventory' : 'updated'}.`)
   }
 
+  function cancel() {
+    if (busyRef.current) cancelledRef.current = true
+    onClose()
+  }
+
   const footer = (label: string, destructive = false, blocked = false) => (
     <div className="form-footer">
-      <Button type="button" variant="outline" disabled={busy} onClick={onClose}>Cancel</Button>
+      <Button type="button" variant="outline" onClick={cancel}>Cancel</Button>
       <Button type="submit" variant={destructive ? 'destructive' : 'default'} disabled={busy || photoProcessing || blocked}>
         {busy || photoProcessing ? <LoaderCircle className="size-4 animate-spin" aria-hidden="true" /> : destructive ? <AlertTriangle className="size-4" aria-hidden="true" /> : <Check className="size-4" aria-hidden="true" />}
         {busy ? 'Saving…' : photoProcessing ? 'Preparing photo…' : label}
@@ -225,8 +239,8 @@ function WorkflowDialog({ workflow, onClose, onOpenWorkflow, role, assets, histo
   const openCheckout = asset?.status === 'In Use' ? assetHistory.find((entry) => !entry.returnedAt) : undefined
 
   return (
-    <Dialog open onOpenChange={(open) => { if (!open && !busyRef.current) onClose() }}>
-      <DialogContent className={`max-h-[90vh] overflow-y-auto ${workflow.type === 'details' ? 'sm:max-w-[620px]' : 'sm:max-w-[520px]'}`} onEscapeKeyDown={(event) => { if (busyRef.current) event.preventDefault() }} onPointerDownOutside={(event) => { if (busyRef.current) event.preventDefault() }}>
+    <Dialog open onOpenChange={(open) => { if (!open) cancel() }}>
+      <DialogContent className={`max-h-[90vh] overflow-y-auto ${workflow.type === 'details' ? 'sm:max-w-[620px]' : 'sm:max-w-[520px]'}`} onPointerDownOutside={(event) => { if (busyRef.current) event.preventDefault() }}>
         <DialogHeader>
           <DialogTitle>{titles[workflow.type]}</DialogTitle>
           <DialogDescription>{descriptions[workflow.type]}</DialogDescription>
@@ -250,7 +264,7 @@ function WorkflowDialog({ workflow, onClose, onOpenWorkflow, role, assets, histo
             </div>}
             <div className="form-field">
               <Label htmlFor="checkout-borrower">Student ID</Label>
-              <Input id="checkout-borrower" autoFocus autoComplete="off" placeholder="e.g. 12345678" value={borrowerId} onChange={(event) => setBorrowerId(event.target.value)} maxLength={100} disabled={busy} required aria-invalid={Boolean(error)} />
+              <Input id="checkout-borrower" autoFocus autoComplete="off" placeholder="e.g. 12345678" value={borrowerId} onChange={(event) => setBorrowerId(event.target.value)} disabled={busy} required aria-invalid={Boolean(error)} />
               <p className="field-hint">Your ID is recorded privately and is visible only to laboratory technicians. Leave your physical student ID with the laboratory technician while borrowing equipment.</p>
             </div>
             <div className="form-field">
@@ -338,7 +352,7 @@ function WorkflowDialog({ workflow, onClose, onOpenWorkflow, role, assets, histo
           {workflow.type === 'delete' && asset && <form onSubmit={(event) => { event.preventDefault(); void perform(() => service.deleteAsset(role, asset.id), `${asset.id} removed from inventory.`) }}>
             <div className="delete-warning"><AlertTriangle className="size-5 shrink-0" aria-hidden="true" /><p>Delete <strong>{asset.id}</strong> from the active inventory? Existing usage histories are retained. This action cannot be undone from the inventory.</p></div>
             {asset.status !== 'Available' && <p className="form-error">Return this unit or complete its calibration before deleting it.</p>}
-            {errorMessage}<div className="form-footer"><Button type="button" variant="outline" onClick={onClose} disabled={busy}>Cancel</Button><Button type="submit" variant="destructive" disabled={busy || asset.status !== 'Available'}>{busy && <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />}Delete equipment</Button></div>
+            {errorMessage}<div className="form-footer"><Button type="button" variant="outline" onClick={cancel}>Cancel</Button><Button type="submit" variant="destructive" disabled={busy || asset.status !== 'Available'}>{busy && <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />}Delete equipment</Button></div>
           </form>}
 
           {workflow.type === 'details' && asset && <>
