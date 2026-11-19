@@ -101,3 +101,12 @@ Record the reviewed Git commit, target Supabase project, applied migration, and 
 | Database job watchdog | Supabase SQL: `select * from cron.job_run_details order by start_time desc limit 5` | Whether the daily `lms-daily-lifecycle-check` ran and succeeded. |
 
 Error codes: `NETWORK`, `TIMEOUT` (browser only); `TERMINAL_LOCKED`, `TECHNICIAN_REQUIRED`, `BAD_ORIGIN`, `VALIDATION`, `INVALID_JSON`, `UNSUPPORTED_MEDIA`, `PAYLOAD_TOO_LARGE`, `NOT_FOUND`, `CONFLICT`, `METHOD_NOT_ALLOWED`, `CONFIG_MISSING`, `DB_UNAVAILABLE`, `DB_ERROR`, `INTERNAL`. Meanings and actions are in [server/diagnostics.ts](../server/diagnostics.ts) and on the Diagnostics page.
+
+## Rollback and first response (Module 9)
+
+1. Read the code on the status light or message, then open Diagnostics → Run checks; the first FAIL row names the layer.
+2. Deploy-related fault (CONFIG_MISSING, INTERNAL on every page): Vercel → Deployments → previous READY production deployment → Instant Rollback, then fix and redeploy.
+3. Database fault (DB_UNAVAILABLE): check that the Supabase project is not paused and restore it. DB_ERROR: search the Ref in Vercel Logs and read `dbCode` (PGRST202 = function missing → re-apply the migration).
+4. Verify: `/api/health` returns `ok`, the status light shows the expected commit, and one checkout + return succeeds.
+
+Production deployments are only built for commits authored by a member of the Vercel team; merge under the owner's GitHub account.
