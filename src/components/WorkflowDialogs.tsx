@@ -78,6 +78,7 @@ function WorkflowDialog({ workflow, onClose, onOpenWorkflow, role, assets, histo
   const [usedMinutes, setUsedMinutes] = useState('')
   const [condition, setCondition] = useState<Condition>(inspectUsage?.inspectedAt ? inspectUsage.condition : asset?.condition ?? 'Serviceable / Good')
   const [classEnd, setClassEnd] = useState('')
+  const [askClassEnd, setAskClassEnd] = useState(false)
   const [agreed, setAgreed] = useState(false)
   const [liability, setLiability] = useState<Liability>(inspectUsage?.liability ?? 'None')
   const [liabilityNotes, setLiabilityNotes] = useState(inspectUsage?.liabilityNotes ?? '')
@@ -163,15 +164,20 @@ function WorkflowDialog({ workflow, onClose, onOpenWorkflow, role, assets, histo
     if (!asset) return
     if (!borrowerId.trim()) { setError('Enter a student ID to continue.'); return }
     if (!isValidStudentId(borrowerId)) { setError(STUDENT_ID_MESSAGE); return }
-    const classEndsAt = classEndToday(classEnd)
-    if (!classEndsAt) { setError('Enter the time your class ends.'); return }
-    if ((dueFromClassEnd(classEndsAt)?.getTime() ?? 0) <= Date.now()) { setError(`Equipment is due ${RETURN_BEFORE_CLASS_END_MINUTES} minutes before your class ends. Choose a class end time at least ${RETURN_BEFORE_CLASS_END_MINUTES} minutes from now.`); return }
     if (!agreed) { setError('Read and accept the borrowing agreement to continue.'); return }
     const submitter = (event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null
     const selected = submitter?.value || 'Instructional'
     const category = CATEGORIES.includes(selected as Category) ? selected as Category : 'Instructional'
+    if (category !== 'Instructional') {
+      void perform(() => service.checkout(role, { assetId: asset.id, borrowerId, category, acknowledged: agreed }), `${asset.id} checked out for ${category.toLowerCase()} use.`)
+      return
+    }
+    // Instructional use is tied to a class, so only then ask when the class ends (due 15 minutes before).
+    const classEndsAt = classEndToday(classEnd)
+    if (!classEndsAt) { setAskClassEnd(true); setError(askClassEnd ? 'Enter the time your class ends.' : ''); return }
+    if ((dueFromClassEnd(classEndsAt)?.getTime() ?? 0) <= Date.now()) { setError(`Equipment is due ${RETURN_BEFORE_CLASS_END_MINUTES} minutes before your class ends. Choose a class end time at least ${RETURN_BEFORE_CLASS_END_MINUTES} minutes from now.`); return }
     const dueText = new Intl.DateTimeFormat('en-PH', { hour: 'numeric', minute: '2-digit' }).format(dueFromClassEnd(classEndsAt)!)
-    void perform(() => service.checkout(role, { assetId: asset.id, borrowerId, category, classEndsAt, acknowledged: agreed }), `${asset.id} checked out for ${category.toLowerCase()} use. Return it by ${dueText}.`)
+    void perform(() => service.checkout(role, { assetId: asset.id, borrowerId, category, classEndsAt, acknowledged: agreed }), `${asset.id} checked out for instructional use. Return it by ${dueText}.`)
   }
 
   function submitReturn(event: FormEvent<HTMLFormElement>) {
@@ -287,11 +293,6 @@ function WorkflowDialog({ workflow, onClose, onOpenWorkflow, role, assets, histo
               <Input id="checkout-borrower" autoFocus autoComplete="off" placeholder="e.g. 12345678" value={borrowerId} onChange={(event) => setBorrowerId(event.target.value)} disabled={busy} required aria-invalid={Boolean(error)} />
               <p className="field-hint">Your ID is recorded privately and is visible only to laboratory technicians. Leave your physical student ID with the laboratory technician while borrowing equipment.</p>
             </div>
-            <div className="form-field">
-              <Label htmlFor="checkout-class-end">Class ends at</Label>
-              <Input id="checkout-class-end" type="time" value={classEnd} onChange={(event) => setClassEnd(event.target.value)} disabled={busy} required />
-              <p className="field-hint">{classEndToday(classEnd) ? <>Return by <strong>{new Intl.DateTimeFormat('en-PH', { hour: 'numeric', minute: '2-digit' }).format(dueFromClassEnd(classEndToday(classEnd)!)!)}</strong>, {RETURN_BEFORE_CLASS_END_MINUTES} minutes before your class ends (student handbook).</> : `Equipment is due back ${RETURN_BEFORE_CLASS_END_MINUTES} minutes before your class ends (student handbook).`}</p>
-            </div>
             <div className="borrowing-agreement" role="note">
               <strong>Borrowing agreement</strong>
               <p>{BORROWING_AGREEMENT}</p>
@@ -304,8 +305,13 @@ function WorkflowDialog({ workflow, onClose, onOpenWorkflow, role, assets, histo
                   <span>{category}</span>{busy ? <LoaderCircle className="size-4 animate-spin" aria-hidden="true" /> : <ArrowRight className="size-4" aria-hidden="true" />}
                 </Button>)}
               </div>
-              <p className="field-hint">Pressing Enter confirms Instructional use.</p>
+              <p className="field-hint">{askClassEnd ? 'Enter your class end time, then choose Instructional again to confirm.' : 'Pressing Enter confirms Instructional use.'}</p>
             </div>
+            {askClassEnd && <div className="form-field class-end-prompt">
+              <Label htmlFor="checkout-class-end">Instructional use: when does your class end?</Label>
+              <Input id="checkout-class-end" type="time" autoFocus value={classEnd} onChange={(event) => setClassEnd(event.target.value)} disabled={busy} required />
+              <p className="field-hint">{classEndToday(classEnd) ? <>Return by <strong>{new Intl.DateTimeFormat('en-PH', { hour: 'numeric', minute: '2-digit' }).format(dueFromClassEnd(classEndToday(classEnd)!)!)}</strong>, {RETURN_BEFORE_CLASS_END_MINUTES} minutes before your class ends (student handbook).</> : `Equipment is due back ${RETURN_BEFORE_CLASS_END_MINUTES} minutes before your class ends (student handbook).`}</p>
+            </div>}
             {errorMessage}
           </form>}
 

@@ -17,7 +17,7 @@ Technician credentials and JWTs are never persisted in localStorage or sessionSt
 ## Borrowing rules from the technician review (Module 9, A-2 to A-5)
 
 - **Equipment numbers:** each unit has a DLSU AMO serial number (required for new equipment) and a product serial number. The AMO number appears in the inventory, search and the report Unit column.
-- **Due time:** at checkout the student enters the time the class ends. The equipment is due 15 minutes earlier, per the student handbook. Late checkouts appear on **Overdue & notices**.
+- **Due time:** only Instructional checkouts ask for the time the class ends. The equipment is due 15 minutes earlier, per the student handbook, and late Instructional checkouts appear on **Overdue & notices**. Thesis/Research and Others checkouts have no due time. Every checkout still needs the borrowing agreement.
 - **Borrowing agreement:** the student must accept the liability statement before checkout. The acceptance time is stored with the checkout.
 - **Condition:** students do not grade the condition. A returned unit waits under **Returns to inspect** until a technician records its condition and, if needed, a replacement or reimbursement status with notes. Students see the status and notes on **Overdue & notices**, without any Student ID.
 

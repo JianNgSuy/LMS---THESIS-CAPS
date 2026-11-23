@@ -208,7 +208,7 @@ export const service = {
     // Auditor previews use the public history endpoint: no identity linkage is returned.
     return json(`/history${params}`, {}, role === 'technician' ? accessToken : null)
   },
-  async checkout(role: Role, input: { assetId: string; borrowerId: string; category: Category; classEndsAt: string; acknowledged: boolean }): Promise<void> {
+  async checkout(role: Role, input: { assetId: string; borrowerId: string; category: Category; classEndsAt?: string; acknowledged: boolean }): Promise<void> {
     allow(role, ['student', 'technician'])
     await json('/checkout', { method: 'POST', body: JSON.stringify({ assetId: input.assetId, studentId: input.borrowerId, category: input.category, classEndsAt: input.classEndsAt, acknowledged: input.acknowledged }) }, roleToken(role))
   },
