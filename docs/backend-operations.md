@@ -14,6 +14,23 @@ The terminal capability lasts **eight hours**, subject to earlier revocation. It
 
 Technician credentials and JWTs are never persisted in localStorage or sessionStorage. The Supabase client uses memory-only sessions with automatic refresh disabled. Reloading an unlocked browser therefore opens **Student mode**, and technician access requires another sign-in. An expired or revoked technician session returns the application to Student mode and asks for authentication. An expired or revoked terminal locks every view. Responses from an earlier access context are discarded so delayed private data or authentication errors cannot reappear after switching modes.
 
+## Borrowing rules from the technician review (Module 9, A-2 to A-5)
+
+- **Equipment numbers:** each unit has a DLSU AMO serial number (required for new equipment) and a product serial number. The AMO number appears in the inventory, search and the report Unit column.
+- **Due time:** at checkout the student enters the time the class ends. The equipment is due 15 minutes earlier, per the student handbook. Late checkouts appear on **Overdue & notices**.
+- **Borrowing agreement:** the student must accept the liability statement before checkout. The acceptance time is stored with the checkout.
+- **Condition:** students do not grade the condition. A returned unit waits under **Returns to inspect** until a technician records its condition and, if needed, a replacement or reimbursement status with notes. Students see the status and notes on **Overdue & notices**, without any Student ID.
+
+## Technician accounts (A-1)
+
+Each technician signs in with their own account. To add one:
+
+1. Supabase dashboard → Authentication → Users → **Add user** → *Create new user*. Email: `<username>@lms.invalid` (for example `rignacio@lms.invalid`), a strong password, and **Auto Confirm User** ticked.
+2. SQL editor: `insert into private.lms_user_roles(user_id) select id from auth.users where email = '<username>@lms.invalid';`
+3. The technician signs in with the username only (`rignacio`).
+
+To remove access, delete the user or its `private.lms_user_roles` row. Change the shared `technician` password once the individual accounts work.
+
 ## Records, privacy, and equipment photos
 
 - Equipment, transactions, and categorized utilization hours are persisted in Supabase and are shared across connected browsers. There is no reset-demo control for the shared database.
@@ -36,8 +53,10 @@ All routes are same-origin under `/api`. Mutation requests are checked against t
 | `GET /assets` | T | Active equipment catalog for both rooms. |
 | `GET /history?assetId=...` | T | Identity-free history; asset filter is optional. |
 | `GET /history?private=1&assetId=...` | T + J | Technician history with private Student ID linkage. |
-| `POST /checkout` | T | Record `{assetId, studentId, category}` atomically. |
-| `POST /return` | T | Record `{assetId, hours, condition, remarks}` and complete the active checkout. |
+| `POST /checkout` | T | Record `{assetId, studentId, category, classEndsAt, acknowledged: true}` atomically. The due time is `classEndsAt` minus 15 minutes. |
+| `POST /return` | T | Record `{assetId, hours, remarks}` and complete the active checkout. The return waits for a technician inspection. |
+| `POST /return` with `condition` | T + J | Technician return that records the condition and inspects it in one step. |
+| `POST /inspect` | T + J | Record `{usageId, condition, liability, notes}` for a returned checkout. `liability` is None, Replacement required, Reimbursement required or Settled. |
 | `POST /assets` | T + J | Save `{asset}` and keep/replace/remove its photo. |
 | `DELETE /assets?assetId=...` | T + J | Soft-delete an available asset. |
 | `POST /calibration/send` | T + J | Record `{assetId, transitStart, estimatedReturn}`. |
