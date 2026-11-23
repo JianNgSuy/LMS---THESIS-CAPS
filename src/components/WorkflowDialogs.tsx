@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
 import { AlertTriangle, ArrowRight, CalendarDays, Check, LoaderCircle, Package, Upload, Wrench, X } from 'lucide-react'
-import { BORROWING_AGREEMENT, CATEGORIES, CONDITIONS, LABORATORIES, LIABILITY_STATUSES, RETURN_BEFORE_CLASS_END_MINUTES, addDaysISO, awaitingInspection, classEndToday, dueFromClassEnd, hasOutstandingLiability, isOverdue, calendarDaysUntil, calibrationDueDate, durationToHours, formatDuration, isValidStudentId, lifecycleFlags, localDateISO, maxReturnHours, parseLocalDate, STUDENT_ID_MESSAGE, type Asset, type Category, type Condition, type LaboratoryRoom, type Liability, type Role, type TechnicianUsage, type Usage } from '../lib/domain'
+import { BORROWING_AGREEMENT, CATEGORIES, CONDITIONS, DEFAULT_RETURN_REMARKS, DEFAULT_STUDENT_RETURN_REMARKS, returnRemarks, LABORATORIES, LIABILITY_STATUSES, RETURN_BEFORE_CLASS_END_MINUTES, addDaysISO, awaitingInspection, classEndToday, dueFromClassEnd, hasOutstandingLiability, isOverdue, calendarDaysUntil, calibrationDueDate, durationToHours, formatDuration, isValidStudentId, lifecycleFlags, localDateISO, maxReturnHours, parseLocalDate, STUDENT_ID_MESSAGE, type Asset, type Category, type Condition, type LaboratoryRoom, type Liability, type Role, type TechnicianUsage, type Usage } from '../lib/domain'
 import { describeError, errorReference, isConnectionError, service } from '../lib/service'
 import { PHOTO_ACCEPT, normalizeEquipmentPhoto } from '../lib/photo'
 import { Button } from './ui/button'
@@ -186,8 +186,9 @@ function WorkflowDialog({ workflow, onClose, onOpenWorkflow, role, assets, histo
     if (utilizedHours < 0.01) { setError('Enter at least 1 minute of time used.'); return }
     const openUsage = history.find((entry) => entry.assetId === asset.id && !entry.returnedAt)
     if (openUsage) { const limit = maxReturnHours(openUsage.checkedOutAt); if (utilizedHours > limit) { setError(`Time used cannot be more than the time since checkout (at most ${formatDuration(limit)}).`); return } }
-    if (!remarks.trim()) { setError('Enter condition remarks for the return record.'); return }
-    void perform(() => service.returnAsset(role, { assetId: asset.id, hours: utilizedHours, ...(role === 'technician' ? { condition } : {}), remarks }), `${asset.id} returned. ${formatDuration(utilizedHours)} (${utilizedHours} utilized hours) recorded.${role === 'technician' ? '' : ' A technician will inspect it.'}`)
+    // Blank remarks are replaced with a default (by condition for technicians; a neutral one for students).
+    const savedRemarks = returnRemarks(role === 'technician' ? condition : null, remarks)
+    void perform(() => service.returnAsset(role, { assetId: asset.id, hours: utilizedHours, ...(role === 'technician' ? { condition } : {}), remarks: savedRemarks }), `${asset.id} returned. ${formatDuration(utilizedHours)} (${utilizedHours} utilized hours) recorded.${role === 'technician' ? '' : ' A technician will inspect it.'}`)
   }
 
   function submitInspect(event: FormEvent<HTMLFormElement>) {
@@ -315,7 +316,7 @@ function WorkflowDialog({ workflow, onClose, onOpenWorkflow, role, assets, histo
               {role === 'technician' ? <div className="form-field"><Label htmlFor="return-condition">Condition after inspection</Label><select id="return-condition" className="native-select" value={condition} onChange={(event) => setCondition(event.target.value as Condition)} disabled={busy}>{CONDITIONS.map((value) => <option key={value}>{value}</option>)}</select><p className="field-hint">Recording the condition here marks the return as inspected.</p></div>
                 : <div className="form-field"><Label>Condition</Label><p className="field-hint">Hand the equipment to the laboratory technician. They inspect it and record its condition. If it is damaged, you will see the replacement or reimbursement details under Overdue &amp; notices.</p></div>}
             </div>
-            <div className="form-field"><Label htmlFor="return-remarks">Return remarks</Label><Textarea id="return-remarks" placeholder="Anything the technician should know, e.g. a loose cable…" value={remarks} onChange={(event) => setRemarks(event.target.value)} disabled={busy} required rows={3} /></div>
+            <div className="form-field"><Label htmlFor="return-remarks">Return remarks <span className="font-normal">(optional)</span></Label><Textarea id="return-remarks" placeholder="Anything the technician should know, e.g. a loose cable…" value={remarks} onChange={(event) => setRemarks(event.target.value)} disabled={busy} rows={3} aria-describedby="return-remarks-hint" /><p id="return-remarks-hint" className="field-hint">If left blank, this is saved: “{role === 'technician' ? DEFAULT_RETURN_REMARKS[condition] : DEFAULT_STUDENT_RETURN_REMARKS}”</p></div>
             {errorMessage}{footer('Confirm return')}
           </form>}
 

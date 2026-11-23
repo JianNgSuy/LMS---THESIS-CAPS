@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { MAX_ASSET_PHOTO_DATA_URL_LENGTH, awaitingInspection, classEndToday, dueFromClassEnd, hasOutstandingLiability, isOverdue, publicUsage, type TechnicianUsage, isValidStudentId, addDaysISO, calibrationDueDate, durationToHours, formatDuration, REPORT_COLUMNS, buildReportRows, categoryTotals, inclusiveDateRange, lifecycleFlags, localDateISO, maxReturnHours, parseLocalDate, reportToCsv, type Asset, type LaboratoryRoom, type Usage } from './domain'
+import { MAX_ASSET_PHOTO_DATA_URL_LENGTH, DEFAULT_RETURN_REMARKS, DEFAULT_STUDENT_RETURN_REMARKS, returnRemarks, awaitingInspection, classEndToday, dueFromClassEnd, hasOutstandingLiability, isOverdue, publicUsage, type TechnicianUsage, isValidStudentId, addDaysISO, calibrationDueDate, durationToHours, formatDuration, REPORT_COLUMNS, buildReportRows, categoryTotals, inclusiveDateRange, lifecycleFlags, localDateISO, maxReturnHours, parseLocalDate, reportToCsv, type Asset, type LaboratoryRoom, type Usage } from './domain'
 import { MockService } from './mock-service'
 import { createSeed } from './seed'
 
@@ -282,5 +282,18 @@ describe('technician feedback rules (Integration Review A-2 to A-5)', () => {
     const shaped = publicUsage({ id: 'u', assetId: 'A', category: 'Others', checkedOutAt: '2026-11-23T01:00:00Z', returnedAt: '2026-11-23T02:00:00Z', hours: 1, condition: 'Needs Repair', remarks: 'r', liability: 'Replacement required', liabilityNotes: 'Replace probe.', inspectedAt: '2026-11-23T02:10:00Z', dueAt: '2026-11-23T01:45:00Z', borrowerId: 'SECRET-1' } as TechnicianUsage)
     expect(JSON.stringify(shaped)).not.toContain('SECRET-1')
     expect(shaped).toMatchObject({ liability: 'Replacement required', liabilityNotes: 'Replace probe.', dueAt: '2026-11-23T01:45:00Z' })
+  })
+})
+
+describe('default return remarks', () => {
+  it('uses a remark matching the condition only when a technician enters none', () => {
+    expect(returnRemarks('Minor Wear', '   ')).toBe(DEFAULT_RETURN_REMARKS['Minor Wear'])
+    expect(returnRemarks('Needs Repair', '')).toMatch(/repair/i)
+    expect(returnRemarks('Serviceable / Good', ' Loose probe tip ')).toBe('Loose probe tip')
+  })
+  it('gives students a default that does not claim a condition', () => {
+    expect(returnRemarks(null, '')).toBe(DEFAULT_STUDENT_RETURN_REMARKS)
+    expect(DEFAULT_STUDENT_RETURN_REMARKS).not.toMatch(/good|wear|repair/i)
+    expect(returnRemarks(null, 'Cable is loose')).toBe('Cable is loose')
   })
 })

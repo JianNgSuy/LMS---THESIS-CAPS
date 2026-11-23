@@ -76,6 +76,21 @@ export function returnHoursLimitMessage(limit: number): string {
   return `Utilized hours cannot exceed the time since checkout (at most ${limit} h).`
 }
 
+/** Remark saved when a return is recorded without one, matching the selected condition. */
+export const DEFAULT_RETURN_REMARKS: Record<Condition, string> = {
+  'Serviceable / Good': 'Returned in good working condition. No issues reported.',
+  'Minor Wear': 'Returned with minor wear. Still functional; no repair needed.',
+  'Needs Repair': 'Returned needing repair. Technician inspection required before next use.',
+}
+
+/** Students do not grade the condition (F-2), so their default does not claim one. */
+export const DEFAULT_STUDENT_RETURN_REMARKS = 'No issues reported by the borrower. Awaiting technician inspection.'
+
+/** Remarks to save: what was typed, otherwise the condition's default (technician) or the student default. */
+export function returnRemarks(condition: Condition | null, remarks: string): string {
+  return remarks.trim() || (condition ? DEFAULT_RETURN_REMARKS[condition] : DEFAULT_STUDENT_RETURN_REMARKS)
+}
+
 export const REPORT_COLUMNS = ['Unit', 'Date Purchased', 'Hours Utilized', 'Remarks', 'Condition'] as const
 export type ReportRow = Record<(typeof REPORT_COLUMNS)[number], string>
 export type CategoryTotals = Record<Category, number> & { total: number }
