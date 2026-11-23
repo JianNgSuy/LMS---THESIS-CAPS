@@ -156,11 +156,24 @@ describe('mutation boundaries and request validation', () => {
 
   it('sends student checkout only through its token-gated RPC and does not echo the student ID', async () => {
     const ends = classEndsAt()
-    const result = await request('checkout', { method: 'POST', body: { assetId: 'V313-001', studentId: 'abcd-20261234', category: 'Thesis/Research', classEndsAt: ends, acknowledged: true } })
+    const result = await request('checkout', { method: 'POST', body: { assetId: 'V313-001', studentId: 'abcd-20261234', category: 'Instructional', classEndsAt: ends, acknowledged: true } })
     expect(result.status).toBe(200)
     expect(result.json()).toEqual({ ok: true })
     expect(result.text()).not.toContain('abcd-20261234')
-    expect(mocks.rpc).toHaveBeenCalledWith(anonymousClient, 'lms_checkout', { p_terminal_token: terminalToken, p_asset_id: 'V313-001', p_student_id: 'ABCD-20261234', p_category: 'Thesis/Research', p_due_at: new Date(new Date(ends).getTime() - 15 * 60_000).toISOString(), p_acknowledged: true })
+    expect(mocks.rpc).toHaveBeenCalledWith(anonymousClient, 'lms_checkout', { p_terminal_token: terminalToken, p_asset_id: 'V313-001', p_student_id: 'ABCD-20261234', p_category: 'Instructional', p_due_at: new Date(new Date(ends).getTime() - 15 * 60_000).toISOString(), p_acknowledged: true })
+  })
+
+  it.each(['Thesis/Research', 'Others'])('checks out %s use without a class end time or due time', async category => {
+    const result = await request('checkout', { method: 'POST', body: { assetId: 'V313-001', studentId: '12345678', category, classEndsAt: classEndsAt(), acknowledged: true } })
+    expect(result.status).toBe(200)
+    expect(mocks.rpc).toHaveBeenCalledWith(anonymousClient, 'lms_checkout', { p_terminal_token: terminalToken, p_asset_id: 'V313-001', p_student_id: '12345678', p_category: category, p_due_at: null, p_acknowledged: true })
+  })
+
+  it('still requires the borrowing agreement for non-instructional checkout', async () => {
+    const result = await request('checkout', { method: 'POST', body: { assetId: 'V313-001', studentId: '12345678', category: 'Others' } })
+    expect(result.status).toBe(400)
+    expect(result.json().error).toContain('borrowing agreement')
+    expect(mocks.rpc).not.toHaveBeenCalled()
   })
 
   it.each([undefined, false, 'yes'])('rejects checkout until the borrowing agreement is accepted (%s)', async acknowledged => {

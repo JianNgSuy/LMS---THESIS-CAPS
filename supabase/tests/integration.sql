@@ -59,6 +59,15 @@ do $$ declare result jsonb; begin
     perform public.lms_checkout(current_setting('lms.test_token'), current_setting('lms.test_asset'), 'SQL-STUDENT-ID', 'Thesis/Research', now() - interval '1 minute', true);
     raise exception 'QA: checkout with a due time in the past was accepted';
   exception when invalid_parameter_value then null; end;
+  begin
+    perform public.lms_checkout(current_setting('lms.test_token'), current_setting('lms.test_asset'), 'SQL-STUDENT-ID', 'Instructional', null, true);
+    raise exception 'QA: instructional checkout without a class end time was accepted';
+  exception when invalid_parameter_value then null; end;
+  -- A non-instructional checkout needs no due time; the block is rolled back so the asset stays available.
+  begin
+    perform public.lms_checkout(current_setting('lms.test_token'), current_setting('lms.test_asset'), 'SQL-STUDENT-ID', 'Others', null, true);
+    raise exception using errcode = 'QA001', message = 'undo the no-due-time checkout';
+  exception when sqlstate 'QA001' then null; end;
   perform public.lms_checkout(current_setting('lms.test_token'), current_setting('lms.test_asset'), 'SQL-STUDENT-ID', 'Thesis/Research', now() + interval '1 hour', true);
   if not exists (select 1 from jsonb_array_elements(public.lms_assets(current_setting('lms.test_token'))) a where a->>'id' = current_setting('lms.test_asset') and a ? 'dueAt' and a->>'amoNumber' = current_setting('lms.test_asset') || '-AMO') then
     raise exception 'QA: catalog did not show the due time and AMO number'; end if;
