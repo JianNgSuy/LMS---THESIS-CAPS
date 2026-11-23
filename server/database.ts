@@ -23,7 +23,10 @@ export async function rpc<T = unknown>(client: SupabaseClient, name: string, par
 export async function technician(req: IncomingMessage): Promise<SupabaseClient> {
   const match = /^Bearer ([^\s]+)$/.exec(req.headers.authorization ?? '')
   if (!match) throw new ApiError(401, 'Sign in as a technician to continue.', 'TECHNICIAN_REQUIRED')
-  const client = database(match[1]), { data, error } = await client.auth.getUser(match[1])
+  // Vercel's function type check resolves auth-js types differently from our build and loses
+  // getUser from SupabaseAuthClient (TS2339), so call it through a minimal typed view.
+  type UserCheck = { getUser(jwt: string): Promise<{ data: { user: unknown }, error: unknown }> }
+  const client = database(match[1]), { data, error } = await (client.auth as unknown as UserCheck).getUser(match[1])
   if (error || !data.user) throw new ApiError(401, 'Your technician sign-in expired. Please sign in again.', 'TECHNICIAN_REQUIRED')
   if (!await rpc<boolean>(client, 'lms_is_technician')) throw new ApiError(403, 'This account does not have technician access.', 'TECHNICIAN_REQUIRED')
   return client
