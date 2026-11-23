@@ -4,7 +4,7 @@ import { ApiError, checkOrigin, cookieToken, json, photoPayload, readJson, setTe
 import { reportCsv, reportPdf } from '../server/reports.js'
 import { codeForStatus, logRequest, newRequestId, versionInfo } from '../server/diagnostics.js'
 import { trackingPayload, trackingRoom } from '../server/tracking.js'
-import { CATEGORIES, CONDITIONS, LABORATORIES, STUDENT_ID_MESSAGE, inclusiveDateRange, isValidStudentId, normalizeStudentId, publicUsage, type Usage, type ReportRow } from '../src/lib/domain.js'
+import { CATEGORIES, CONDITIONS, LABORATORIES, LIABILITY_STATUSES, STUDENT_ID_MESSAGE, dueFromClassEnd, inclusiveDateRange, isValidStudentId, normalizeStudentId, publicUsage, type Usage, type ReportRow } from '../src/lib/domain.js'
 
 export default async function handler(req: IncomingMessage & { body?: unknown }, res: ServerResponse) {
   const requestId = newRequestId(), started = Date.now()
@@ -99,17 +99,31 @@ export default async function handler(req: IncomingMessage & { body?: unknown },
       if (path === 'checkout') {
         if (!CATEGORIES.includes(body.category as typeof CATEGORIES[number])) throw new ApiError(400, 'Choose a valid usage category.')
         if (typeof body.studentId !== 'string' || !isValidStudentId(body.studentId)) throw new ApiError(400, STUDENT_ID_MESSAGE)
-        await rpc(student(), 'lms_checkout', { p_terminal_token: token, p_asset_id: textField(body.assetId, 'Asset ID', 100), p_student_id: normalizeStudentId(body.studentId), p_category: body.category })
+        if (body.acknowledged !== true) throw new ApiError(400, 'Read and accept the borrowing agreement before checkout.')
+        const due = typeof body.classEndsAt === 'string' ? dueFromClassEnd(body.classEndsAt) : null
+        if (!due) throw new ApiError(400, 'Enter the time your class ends.')
+        if (due.getTime() <= Date.now()) throw new ApiError(400, 'Equipment is due 15 minutes before your class ends. Choose a class end time at least 15 minutes from now.')
+        await rpc(student(), 'lms_checkout', { p_terminal_token: token, p_asset_id: textField(body.assetId, 'Asset ID', 100), p_student_id: normalizeStudentId(body.studentId), p_category: body.category, p_due_at: due.toISOString(), p_acknowledged: true })
       } else if (path === 'return') {
         if (typeof body.hours !== 'number' || !Number.isFinite(body.hours) || body.hours <= 0 || body.hours > 1_000_000) throw new ApiError(400, 'Utilized hours must be a positive number up to 1,000,000.')
-        if (!CONDITIONS.includes(body.condition as typeof CONDITIONS[number])) throw new ApiError(400, 'Choose a valid return condition.')
-        await rpc(student(), 'lms_return', { p_terminal_token: token, p_asset_id: textField(body.assetId, 'Asset ID', 100), p_hours: body.hours, p_condition: body.condition, p_remarks: textField(body.remarks, 'Condition remarks') })
+        // Students do not grade the condition (technician feedback F-2): only a signed-in technician may record it with the return.
+        const inspected = body.condition !== undefined && body.condition !== null
+        if (inspected && !CONDITIONS.includes(body.condition as typeof CONDITIONS[number])) throw new ApiError(400, 'Choose a valid return condition.')
+        const client = inspected ? (await requireTerminal(), await technician(req)) : student()
+        await rpc(client, 'lms_return', { p_terminal_token: token, p_asset_id: textField(body.assetId, 'Asset ID', 100), p_hours: body.hours, p_condition: inspected ? body.condition : null, p_remarks: textField(body.remarks, 'Condition remarks') })
       } else {
         await requireTerminal(); const client = await technician(req)
         if (path === 'assets') {
           if (!body.asset || typeof body.asset !== 'object' || Array.isArray(body.asset)) throw new ApiError(400, 'Equipment details are required.')
           const asset = body.asset as Record<string, unknown>, photo = photoPayload(asset)
           await rpc(client, 'lms_save_asset', { p_asset: asset, p_photo_action: photo.action, p_photo_data: photo.data })
+        } else if (path === 'inspect') {
+          if (typeof body.usageId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(body.usageId)) throw new ApiError(400, 'Choose a returned checkout to inspect.')
+          if (!CONDITIONS.includes(body.condition as typeof CONDITIONS[number])) throw new ApiError(400, 'Choose a valid physical condition.')
+          if (!LIABILITY_STATUSES.includes(body.liability as typeof LIABILITY_STATUSES[number])) throw new ApiError(400, 'Choose a valid replacement or reimbursement status.')
+          const notes = body.notes === undefined || body.notes === null ? '' : body.notes
+          if (typeof notes !== 'string' || notes.length > 2000) throw new ApiError(400, 'Notes for the student must be 2000 characters or fewer.')
+          await rpc(client, 'lms_inspect_return', { p_usage_id: body.usageId, p_condition: body.condition, p_liability: body.liability, p_notes: notes })
         } else if (path === 'calibration/send') {
           await rpc(client, 'lms_send_calibration', { p_asset_id: textField(body.assetId, 'Asset ID', 100), p_transit_start: textField(body.transitStart, 'Transit start', 10), p_estimated_return: textField(body.estimatedReturn, 'Estimated return', 10) })
         } else if (path === 'calibration/complete') {

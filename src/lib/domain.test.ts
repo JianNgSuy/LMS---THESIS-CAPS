@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { MAX_ASSET_PHOTO_DATA_URL_LENGTH, isValidStudentId, addDaysISO, calibrationDueDate, durationToHours, formatDuration, REPORT_COLUMNS, buildReportRows, categoryTotals, inclusiveDateRange, lifecycleFlags, localDateISO, maxReturnHours, parseLocalDate, reportToCsv, type Asset, type LaboratoryRoom, type Usage } from './domain'
+import { MAX_ASSET_PHOTO_DATA_URL_LENGTH, awaitingInspection, classEndToday, dueFromClassEnd, hasOutstandingLiability, isOverdue, publicUsage, type TechnicianUsage, isValidStudentId, addDaysISO, calibrationDueDate, durationToHours, formatDuration, REPORT_COLUMNS, buildReportRows, categoryTotals, inclusiveDateRange, lifecycleFlags, localDateISO, maxReturnHours, parseLocalDate, reportToCsv, type Asset, type LaboratoryRoom, type Usage } from './domain'
 import { MockService } from './mock-service'
 import { createSeed } from './seed'
 
@@ -252,5 +252,35 @@ describe('student ID format', () => {
   })
   it('rejects text, short, long and truncated-looking IDs', () => {
     for (const id of ['', '1234', '123456789', '1'.repeat(101), 'student', '1234-5678', 'ABCD-1234']) expect(isValidStudentId(id)).toBe(false)
+  })
+})
+
+describe('technician feedback rules (Integration Review A-2 to A-5)', () => {
+  it('sets the due time 15 minutes before the class ends', () => {
+    const now = new Date(2026, 10, 23, 13, 0)
+    const ends = classEndToday('15:30', now)!
+    expect(new Date(ends).getHours()).toBe(15)
+    expect(dueFromClassEnd(ends)!.getTime()).toBe(new Date(2026, 10, 23, 15, 15).getTime())
+    expect(classEndToday('25:00', now)).toBeNull()
+    expect(classEndToday('', now)).toBeNull()
+    expect(dueFromClassEnd('15:30')).toBeNull()
+  })
+
+  it('flags open checkouts past their due time and returns waiting for inspection', () => {
+    const now = new Date('2026-11-23T08:00:00Z')
+    expect(isOverdue({ dueAt: '2026-11-23T07:59:00Z' }, now)).toBe(true)
+    expect(isOverdue({ dueAt: '2026-11-23T08:30:00Z' }, now)).toBe(false)
+    expect(isOverdue({ dueAt: '2026-11-23T07:00:00Z', returnedAt: '2026-11-23T07:30:00Z' }, now)).toBe(false)
+    expect(isOverdue({}, now)).toBe(false)
+    expect(awaitingInspection({ returnedAt: '2026-11-23T07:30:00Z' })).toBe(true)
+    expect(awaitingInspection({ returnedAt: '2026-11-23T07:30:00Z', inspectedAt: '2026-11-23T07:40:00Z' })).toBe(false)
+    expect(hasOutstandingLiability({ liability: 'Reimbursement required' })).toBe(true)
+    expect(hasOutstandingLiability({ liability: 'Settled' })).toBe(false)
+  })
+
+  it('keeps the public usage shape free of the student ID but includes the student notice', () => {
+    const shaped = publicUsage({ id: 'u', assetId: 'A', category: 'Others', checkedOutAt: '2026-11-23T01:00:00Z', returnedAt: '2026-11-23T02:00:00Z', hours: 1, condition: 'Needs Repair', remarks: 'r', liability: 'Replacement required', liabilityNotes: 'Replace probe.', inspectedAt: '2026-11-23T02:10:00Z', dueAt: '2026-11-23T01:45:00Z', borrowerId: 'SECRET-1' } as TechnicianUsage)
+    expect(JSON.stringify(shaped)).not.toContain('SECRET-1')
+    expect(shaped).toMatchObject({ liability: 'Replacement required', liabilityNotes: 'Replace probe.', dueAt: '2026-11-23T01:45:00Z' })
   })
 })

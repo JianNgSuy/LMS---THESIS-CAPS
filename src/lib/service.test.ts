@@ -94,11 +94,20 @@ describe('private data and endpoint contracts', () => {
 
   it('sends the student ID under the backend checkout contract and blocks auditor changes', async () => {
     fetchMock.mockResolvedValue(jsonResponse({ ok: true }))
-    await service.checkout('student', { assetId: 'V313-001', borrowerId: '12345678', category: 'Instructional' })
-    expect(JSON.parse(String(fetchMock.mock.calls.at(-1)?.[1]?.body))).toEqual({ assetId: 'V313-001', studentId: '12345678', category: 'Instructional' })
+    await service.checkout('student', { assetId: 'V313-001', borrowerId: '12345678', category: 'Instructional', classEndsAt: '2026-11-23T09:00:00.000Z', acknowledged: true })
+    expect(JSON.parse(String(fetchMock.mock.calls.at(-1)?.[1]?.body))).toEqual({ assetId: 'V313-001', studentId: '12345678', category: 'Instructional', classEndsAt: '2026-11-23T09:00:00.000Z', acknowledged: true })
     expect(headersOfLastCall().has('Authorization')).toBe(false)
     const calls = fetchMock.mock.calls.length
-    await expect(service.checkout('auditor', { assetId: 'V313-001', borrowerId: '12345678', category: 'Instructional' })).rejects.toThrow('selected view')
+    await expect(service.checkout('auditor', { assetId: 'V313-001', borrowerId: '12345678', category: 'Instructional', classEndsAt: '2026-11-23T09:00:00.000Z', acknowledged: true })).rejects.toThrow('selected view')
+    expect(fetchMock).toHaveBeenCalledTimes(calls)
+  })
+
+  it('never sends a condition from the student view and sends inspections only as a technician', async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ ok: true }))
+    await service.returnAsset('student', { assetId: 'V313-001', hours: 1, condition: 'Serviceable / Good', remarks: 'Fine.' })
+    expect(JSON.parse(String(fetchMock.mock.calls.at(-1)?.[1]?.body))).toEqual({ assetId: 'V313-001', hours: 1, remarks: 'Fine.' })
+    const calls = fetchMock.mock.calls.length
+    await expect(service.inspectReturn('student', { usageId: 'u', condition: 'Needs Repair', liability: 'Replacement required', notes: 'x' })).rejects.toThrow('selected view')
     expect(fetchMock).toHaveBeenCalledTimes(calls)
   })
 

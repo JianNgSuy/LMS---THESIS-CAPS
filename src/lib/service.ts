@@ -1,5 +1,5 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
-import type { Asset, Category, Condition, LaboratoryRoom, ReportRow, Role, TechnicianUsage, Usage } from './domain'
+import type { Asset, Category, Condition, LaboratoryRoom, Liability, ReportRow, Role, TechnicianUsage, Usage } from './domain'
 import type { RoomLayout, TagBinding, TrackingSnapshot } from './tracking'
 
 export type LabSession = { unlocked: boolean; expiresAt?: string }
@@ -208,13 +208,19 @@ export const service = {
     // Auditor previews use the public history endpoint: no identity linkage is returned.
     return json(`/history${params}`, {}, role === 'technician' ? accessToken : null)
   },
-  async checkout(role: Role, input: { assetId: string; borrowerId: string; category: Category }): Promise<void> {
+  async checkout(role: Role, input: { assetId: string; borrowerId: string; category: Category; classEndsAt: string; acknowledged: boolean }): Promise<void> {
     allow(role, ['student', 'technician'])
-    await json('/checkout', { method: 'POST', body: JSON.stringify({ assetId: input.assetId, studentId: input.borrowerId, category: input.category }) }, roleToken(role))
+    await json('/checkout', { method: 'POST', body: JSON.stringify({ assetId: input.assetId, studentId: input.borrowerId, category: input.category, classEndsAt: input.classEndsAt, acknowledged: input.acknowledged }) }, roleToken(role))
   },
-  async returnAsset(role: Role, input: { assetId: string; hours: number; condition: Condition; remarks: string }): Promise<void> {
+  /** Students omit the condition; a technician inspects the equipment afterwards. */
+  async returnAsset(role: Role, input: { assetId: string; hours: number; condition?: Condition; remarks: string }): Promise<void> {
     allow(role, ['student', 'technician'])
-    await json('/return', { method: 'POST', body: JSON.stringify(input) }, roleToken(role))
+    const body = role === 'technician' ? input : { assetId: input.assetId, hours: input.hours, remarks: input.remarks }
+    await json('/return', { method: 'POST', body: JSON.stringify(body) }, roleToken(role))
+  },
+  async inspectReturn(role: Role, input: { usageId: string; condition: Condition; liability: Liability; notes: string }): Promise<void> {
+    allow(role, ['technician'])
+    await json('/inspect', { method: 'POST', body: JSON.stringify(input) })
   },
   async saveAsset(role: Role, input: Asset): Promise<void> {
     allow(role, ['technician'])
