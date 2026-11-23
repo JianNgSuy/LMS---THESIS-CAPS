@@ -2,10 +2,14 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { database, rpc, technician } from '../server/database.js'
 import { ApiError, checkOrigin, cookieToken, json, photoPayload, readJson, setTerminalCookie, textField } from '../server/http.js'
 import { reportCsv, reportPdf } from '../server/reports.js'
+import { codeForStatus, logRequest, newRequestId, versionInfo } from '../server/diagnostics.js'
 import { trackingPayload, trackingRoom } from '../server/tracking.js'
-import { CATEGORIES, CONDITIONS, LABORATORIES, inclusiveDateRange, publicUsage, type Usage, type ReportRow } from '../src/lib/domain.js'
+import { CATEGORIES, CONDITIONS, LABORATORIES, LIABILITY_STATUSES, STUDENT_ID_MESSAGE, dueFromClassEnd, inclusiveDateRange, isValidStudentId, normalizeStudentId, publicUsage, type Usage, type ReportRow } from '../src/lib/domain.js'
 
 export default async function handler(req: IncomingMessage & { body?: unknown }, res: ServerResponse) {
+  const requestId = newRequestId(), started = Date.now()
+  let errorCode: string | undefined, dbCode: string | undefined
+  res.setHeader('X-Request-Id', requestId)
   res.setHeader('Cache-Control', 'private, no-store'); res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('Referrer-Policy', 'same-origin')
   const url = new URL(req.url ?? '/api', `http://${req.headers.host ?? 'localhost'}`)
   const path = url.searchParams.get('route')?.replace(/^\/+/, '') ?? url.pathname.replace(/^\/api\/?/, '')
@@ -23,6 +27,7 @@ export default async function handler(req: IncomingMessage & { body?: unknown },
   try {
     if (!['GET', 'POST', 'DELETE'].includes(method)) { res.setHeader('Allow', 'GET, POST, DELETE'); throw new ApiError(405, 'This request method is not supported.') }
     if (method !== 'GET' && path !== 'tracking/ingest') checkOrigin(req)
+    if (path === 'health' && method === 'GET') return json(res, ...await health(req, requestId))
     if (path === 'tracking/ingest' && method === 'POST') {
       const match = /^Bearer ([0-9a-f]{64})$/.exec(req.headers.authorization ?? '')
       if (!match) throw new ApiError(401, 'A gateway credential is required.')
@@ -93,17 +98,32 @@ export default async function handler(req: IncomingMessage & { body?: unknown },
       const body = await readJson(req)
       if (path === 'checkout') {
         if (!CATEGORIES.includes(body.category as typeof CATEGORIES[number])) throw new ApiError(400, 'Choose a valid usage category.')
-        await rpc(student(), 'lms_checkout', { p_terminal_token: token, p_asset_id: textField(body.assetId, 'Asset ID', 100), p_student_id: textField(body.studentId, 'Student ID', 100), p_category: body.category })
+        if (typeof body.studentId !== 'string' || !isValidStudentId(body.studentId)) throw new ApiError(400, STUDENT_ID_MESSAGE)
+        if (body.acknowledged !== true) throw new ApiError(400, 'Read and accept the borrowing agreement before checkout.')
+        const due = typeof body.classEndsAt === 'string' ? dueFromClassEnd(body.classEndsAt) : null
+        if (!due) throw new ApiError(400, 'Enter the time your class ends.')
+        if (due.getTime() <= Date.now()) throw new ApiError(400, 'Equipment is due 15 minutes before your class ends. Choose a class end time at least 15 minutes from now.')
+        await rpc(student(), 'lms_checkout', { p_terminal_token: token, p_asset_id: textField(body.assetId, 'Asset ID', 100), p_student_id: normalizeStudentId(body.studentId), p_category: body.category, p_due_at: due.toISOString(), p_acknowledged: true })
       } else if (path === 'return') {
         if (typeof body.hours !== 'number' || !Number.isFinite(body.hours) || body.hours <= 0 || body.hours > 1_000_000) throw new ApiError(400, 'Utilized hours must be a positive number up to 1,000,000.')
-        if (!CONDITIONS.includes(body.condition as typeof CONDITIONS[number])) throw new ApiError(400, 'Choose a valid return condition.')
-        await rpc(student(), 'lms_return', { p_terminal_token: token, p_asset_id: textField(body.assetId, 'Asset ID', 100), p_hours: body.hours, p_condition: body.condition, p_remarks: textField(body.remarks, 'Condition remarks') })
+        // Students do not grade the condition (technician feedback F-2): only a signed-in technician may record it with the return.
+        const inspected = body.condition !== undefined && body.condition !== null
+        if (inspected && !CONDITIONS.includes(body.condition as typeof CONDITIONS[number])) throw new ApiError(400, 'Choose a valid return condition.')
+        const client = inspected ? (await requireTerminal(), await technician(req)) : student()
+        await rpc(client, 'lms_return', { p_terminal_token: token, p_asset_id: textField(body.assetId, 'Asset ID', 100), p_hours: body.hours, p_condition: inspected ? body.condition : null, p_remarks: textField(body.remarks, 'Condition remarks') })
       } else {
         await requireTerminal(); const client = await technician(req)
         if (path === 'assets') {
           if (!body.asset || typeof body.asset !== 'object' || Array.isArray(body.asset)) throw new ApiError(400, 'Equipment details are required.')
           const asset = body.asset as Record<string, unknown>, photo = photoPayload(asset)
           await rpc(client, 'lms_save_asset', { p_asset: asset, p_photo_action: photo.action, p_photo_data: photo.data })
+        } else if (path === 'inspect') {
+          if (typeof body.usageId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(body.usageId)) throw new ApiError(400, 'Choose a returned checkout to inspect.')
+          if (!CONDITIONS.includes(body.condition as typeof CONDITIONS[number])) throw new ApiError(400, 'Choose a valid physical condition.')
+          if (!LIABILITY_STATUSES.includes(body.liability as typeof LIABILITY_STATUSES[number])) throw new ApiError(400, 'Choose a valid replacement or reimbursement status.')
+          const notes = body.notes === undefined || body.notes === null ? '' : body.notes
+          if (typeof notes !== 'string' || notes.length > 2000) throw new ApiError(400, 'Notes for the student must be 2000 characters or fewer.')
+          await rpc(client, 'lms_inspect_return', { p_usage_id: body.usageId, p_condition: body.condition, p_liability: body.liability, p_notes: notes })
         } else if (path === 'calibration/send') {
           await rpc(client, 'lms_send_calibration', { p_asset_id: textField(body.assetId, 'Asset ID', 100), p_transit_start: textField(body.transitStart, 'Transit start', 10), p_estimated_return: textField(body.estimatedReturn, 'Estimated return', 10) })
         } else if (path === 'calibration/complete') {
@@ -114,7 +134,35 @@ export default async function handler(req: IncomingMessage & { body?: unknown },
     }
     throw new ApiError(404, 'This laboratory action could not be found.')
   } catch (error) {
-    if (error instanceof ApiError) return json(res, error.status, { error: error.message, code: error.code })
-    return json(res, 500, { error: 'The laboratory request could not be completed. Please try again.' })
+    if (error instanceof ApiError) {
+      errorCode = error.code ?? codeForStatus(error.status); dbCode = error.dbCode
+      return json(res, error.status, { error: error.message, code: errorCode, requestId })
+    }
+    errorCode = 'INTERNAL'; dbCode = error instanceof Error ? error.name : undefined
+    return json(res, 500, { error: 'The laboratory request could not be completed. Please try again.', code: errorCode, requestId })
+  } finally {
+    logRequest({ requestId, method, route: path || '/', status: res.statusCode, ms: Date.now() - started, code: errorCode, dbCode, vercelId: req.headers['x-vercel-id'] as string | undefined })
   }
+}
+
+/** Public health check: no data, no secrets. Reached from the sign-in screen, the status bar and the Diagnostics page. */
+async function health(req: IncomingMessage, requestId: string): Promise<[number, unknown]> {
+  const configured = Boolean(process.env.SUPABASE_URL && process.env.SUPABASE_PUBLISHABLE_KEY)
+  const checks: { name: string; ok: boolean; ms?: number; code?: string; detail: string }[] = [
+    { name: 'config', ok: configured, code: configured ? undefined : 'CONFIG_MISSING', detail: configured ? 'Supabase URL and publishable key are set.' : 'SUPABASE_URL or SUPABASE_PUBLISHABLE_KEY is missing.' },
+  ]
+  if (configured) {
+    const t0 = Date.now()
+    try {
+      // A dummy terminal token must be refused with TERMINAL_LOCKED: that proves the database, the RPC and its grants all answer.
+      await rpc(database(), 'lms_terminal_status', { p_terminal_token: '0'.repeat(64) })
+      checks.push({ name: 'database', ok: false, ms: Date.now() - t0, code: 'DB_ERROR', detail: 'The dummy terminal token was accepted; check lms_terminal_status.' })
+    } catch (error) {
+      const ok = error instanceof ApiError && error.code === 'TERMINAL_LOCKED'
+      const code = ok ? undefined : error instanceof ApiError ? error.code ?? codeForStatus(error.status) : 'INTERNAL'
+      checks.push({ name: 'database', ok, ms: Date.now() - t0, code, detail: ok ? 'Supabase answered and the terminal gate refused a dummy token as expected.' : `Database check failed${error instanceof ApiError && error.dbCode ? ` (SQLSTATE ${error.dbCode})` : ''}.` })
+    }
+  }
+  const ok = checks.every(check => check.ok)
+  return [ok ? 200 : 503, { status: ok ? 'ok' : 'down', time: new Date().toISOString(), requestId, version: versionInfo(req), checks }]
 }

@@ -1,0 +1,29 @@
+.status-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #9aa59e; margin-right: 6px; vertical-align: middle; }
+.status-light.ok .status-dot, .signin-status.ok .status-dot { background: #1f9d55; box-shadow: 0 0 0 2px rgba(31,157,85,.2); }
+.status-light.down .status-dot, .signin-status.down .status-dot { background: #d64545; box-shadow: 0 0 0 2px rgba(214,69,69,.25); }
+.status-light { margin-left: auto; display: inline-flex; align-items: center; }
+.signin-status { margin-top: 14px; font-size: 11px; color: var(--muted-foreground, #8a958e); display: flex; align-items: center; }
+.signin-status.down { color: #d64545; }
+.diagnostics { display: grid; gap: 16px; }
+.diag-card { border: 1px solid var(--border, #d5ded8); border-radius: 8px; padding: 16px; background: var(--card, transparent); }
+.diag-card h2 { font-size: 14px; font-weight: 600; margin-bottom: 8px; display: flex; align-items: center; gap: 6px; }
+.diag-summary-head { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; flex-wrap: wrap; }
+.diag-summary-head p { font-size: 12px; opacity: .75; }
+.diag-actions { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; }
+.diag-led { width: 18px; height: 18px; border-radius: 50%; background: #9aa59e; flex-shrink: 0; }
+.diag-led.ok { background: #1f9d55; box-shadow: 0 0 10px rgba(31,157,85,.6); }
+.diag-led.down { background: #d64545; box-shadow: 0 0 10px rgba(214,69,69,.6); }
+.diag-summary.down { border-color: #d64545; }
+.diag-table td.ok { color: #1f9d55; font-weight: 600; }
+.diag-table td.bad { color: #d64545; font-weight: 600; }
+.diag-table td, .diag-table th { font-size: 12px; vertical-align: top; }
+.diag-version { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 8px 16px; font-size: 12px; }
+.diag-version dt { opacity: .65; text-transform: capitalize; }
+.diag-version dd { font-family: ui-monospace, monospace; word-break: break-all; }
+.diag-section-head { display: flex; justify-content: space-between; align-items: center; }
+.diag-empty, .diag-note { font-size: 12px; opacity: .75; margin-top: 8px; }
+.error-ref { display: block; font-size: 11px; opacity: .75; margin-top: 2px; font-family: ui-monospace, monospace; }
+.diag-card { overflow-x: auto; min-width: 0; }
+.diag-table { width: 100%; }
+.diag-table td, .diag-table th { white-space: normal; word-break: break-word; }
+.diag-table code { white-space: nowrap; }

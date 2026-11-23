@@ -2,16 +2,31 @@ export type Role = 'student' | 'technician' | 'auditor'
 export type Category = 'Instructional' | 'Thesis/Research' | 'Others'
 export type AssetStatus = 'Available' | 'In Use' | 'In Transit / Out for Calibration'
 export type Condition = 'Serviceable / Good' | 'Minor Wear' | 'Needs Repair'
+/** Replacement / reimbursement status a technician sets after inspecting a return (technician feedback F-2 to F-4). */
+export type Liability = 'None' | 'Replacement required' | 'Reimbursement required' | 'Settled'
+export const LIABILITY_STATUSES: Liability[] = ['None', 'Replacement required', 'Reimbursement required', 'Settled']
+export const OUTSTANDING_LIABILITY: Liability[] = ['Replacement required', 'Reimbursement required']
+/** Student handbook: equipment is returned 15 minutes before the class ends (technician feedback F-5). */
+export const RETURN_BEFORE_CLASS_END_MINUTES = 15
+export const BORROWING_AGREEMENT = 'I am responsible for this equipment while it is borrowed. I will return it in good condition, 15 minutes before my class ends. If it is damaged or lost, I will replace it or pay for its repair or replacement as the laboratory decides.'
 export const LABORATORIES = ['V313', 'V302A'] as const
 export type LaboratoryRoom = (typeof LABORATORIES)[number]
 export const MAX_ASSET_PHOTO_DATA_URL_LENGTH = 500_000
+/** DLSU student number (8 digits), optionally with the 2-6 letter prefix used on older lab records (e.g. ABCD-12345678). */
+export const STUDENT_ID_PATTERN = /^(?:[A-Z]{2,6}-)?\d{8}$/
+export const STUDENT_ID_MESSAGE = 'Enter a valid student ID: 8 digits, e.g. 12345678.'
+export function normalizeStudentId(value: string) { return value.trim().toUpperCase() }
+export function isValidStudentId(value: string) { return STUDENT_ID_PATTERN.test(normalizeStudentId(value)) }
 
 export interface Asset {
   id: string
   name: string
   model: string
   manufacturer: string
+  /** Product (manufacturer) serial number. */
   serial: string
+  /** DLSU Asset Management Office serial number, on the AMO sticker of every unit. */
+  amoNumber?: string
   room: LaboratoryRoom
   photoDataUrl?: string
   purchasedOn: string
@@ -21,6 +36,8 @@ export interface Asset {
   remarks: string
   transitStart?: string
   estimatedReturn?: string
+  /** When the current checkout is due back (In Use only). */
+  dueAt?: string
 }
 
 /** Public transaction shape. Borrower identity is deliberately a separate record. */
@@ -33,6 +50,12 @@ export interface Usage {
   hours: number
   condition: Condition
   remarks: string
+  dueAt?: string
+  /** Set once a technician has inspected the returned equipment. */
+  inspectedAt?: string
+  liability?: Liability
+  /** Written by the technician for the student to read. */
+  liabilityNotes?: string
 }
 
 export interface TechnicianUsage extends Usage { borrowerId: string }
@@ -60,8 +83,12 @@ export const DEFAULT_RETURN_REMARKS: Record<Condition, string> = {
   'Needs Repair': 'Returned needing repair. Technician inspection required before next use.',
 }
 
-export function returnRemarks(condition: Condition, remarks: string): string {
-  return remarks.trim() || DEFAULT_RETURN_REMARKS[condition]
+/** Students do not grade the condition (F-2), so their default does not claim one. */
+export const DEFAULT_STUDENT_RETURN_REMARKS = 'No issues reported by the borrower. Awaiting technician inspection.'
+
+/** Remarks to save: what was typed, otherwise the condition's default (technician) or the student default. */
+export function returnRemarks(condition: Condition | null, remarks: string): string {
+  return remarks.trim() || (condition ? DEFAULT_RETURN_REMARKS[condition] : DEFAULT_STUDENT_RETURN_REMARKS)
 }
 
 export const REPORT_COLUMNS = ['Unit', 'Date Purchased', 'Hours Utilized', 'Remarks', 'Condition'] as const
@@ -152,7 +179,7 @@ export function buildReportRows(assets: Asset[], history: Usage[], from: string,
   return assets.map((asset) => {
     const totals = categoryTotals(history.filter((usage) => usage.assetId === asset.id), from, to)
     return {
-      Unit: `${asset.name} · ${asset.id} / ${asset.serial}`,
+      Unit: `${asset.name} · ${asset.id}${asset.amoNumber ? ` · AMO ${asset.amoNumber}` : ''} / ${asset.serial}`,
       'Date Purchased': asset.purchasedOn,
       'Hours Utilized': `${totals.total} h (Instructional: ${totals.Instructional} h; Thesis/Research: ${totals['Thesis/Research']} h; Others: ${totals.Others} h)`,
       Remarks: asset.remarks,
@@ -182,5 +209,39 @@ export function publicUsage(usage: Usage | TechnicianUsage): Usage {
     hours: usage.hours,
     condition: usage.condition,
     remarks: usage.remarks,
+    ...(usage.dueAt ? { dueAt: usage.dueAt } : {}),
+    ...(usage.inspectedAt ? { inspectedAt: usage.inspectedAt } : {}),
+    ...(usage.liability ? { liability: usage.liability } : {}),
+    ...(usage.liabilityNotes ? { liabilityNotes: usage.liabilityNotes } : {}),
   }
+}
+
+/** Builds the class end time for today from an HH:MM time input, as an ISO timestamp. */
+export function classEndToday(time: string, now = new Date()): string | null {
+  const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(time)
+  if (!match) return null
+  const end = new Date(now.getFullYear(), now.getMonth(), now.getDate(), Number(match[1]), Number(match[2]))
+  return end.toISOString()
+}
+
+/** Due time: 15 minutes before the class ends. Returns null for an invalid timestamp. */
+export function dueFromClassEnd(classEndsAt: string): Date | null {
+  if (!/^\d{4}-\d{2}-\d{2}T/.test(classEndsAt)) return null
+  const end = new Date(classEndsAt)
+  if (!Number.isFinite(end.getTime())) return null
+  return new Date(end.getTime() - RETURN_BEFORE_CLASS_END_MINUTES * 60_000)
+}
+
+/** An open checkout past its due time. */
+export function isOverdue(usage: Pick<Usage, 'returnedAt' | 'dueAt'>, now = new Date()): boolean {
+  return !usage.returnedAt && Boolean(usage.dueAt) && new Date(usage.dueAt!).getTime() < now.getTime()
+}
+
+/** A return a technician still has to inspect. */
+export function awaitingInspection(usage: Pick<Usage, 'returnedAt' | 'inspectedAt'>): boolean {
+  return Boolean(usage.returnedAt) && !usage.inspectedAt
+}
+
+export function hasOutstandingLiability(usage: Pick<Usage, 'liability'>): boolean {
+  return OUTSTANDING_LIABILITY.includes(usage.liability ?? 'None')
 }

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const auth = vi.hoisted(() => ({ signInWithPassword: vi.fn(), signOut: vi.fn() }))
 vi.mock('@supabase/supabase-js', () => ({ createClient: vi.fn(() => ({ auth })) }))
-import { closeLabSession, getLabSession, hasTechnicianAccess, isLabSessionClosePending, leaveTechnicianMode, onAccessError, service, signInTechnician } from './service'
+import { REQUEST_TIMEOUT_MS, checkHealth, clearDiagnostics, describeError, recentDiagnostics, closeLabSession, getLabSession, hasTechnicianAccess, isConnectionError, isLabSessionClosePending, leaveTechnicianMode, onAccessError, service, signInTechnician } from './service'
 import type { Asset } from './domain'
 
 const fetchMock = vi.fn<typeof fetch>()
@@ -64,7 +64,7 @@ describe('laboratory session client', () => {
     vi.stubGlobal('sessionStorage', { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => values.set(key, value), removeItem: (key: string) => values.delete(key) })
     await signInTechnician('technician', 'entered-password')
     fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch'))
-    await expect(closeLabSession()).rejects.toThrow('Failed to fetch')
+    await expect(closeLabSession()).rejects.toThrow('No connection to the laboratory server')
     expect(hasTechnicianAccess()).toBe(false)
     expect(isLabSessionClosePending()).toBe(true)
     expect(values.get('lms-terminal-close-pending')).toBe('1')
@@ -94,11 +94,20 @@ describe('private data and endpoint contracts', () => {
 
   it('sends the student ID under the backend checkout contract and blocks auditor changes', async () => {
     fetchMock.mockResolvedValue(jsonResponse({ ok: true }))
-    await service.checkout('student', { assetId: 'V313-001', borrowerId: '12345678', category: 'Instructional' })
-    expect(JSON.parse(String(fetchMock.mock.calls.at(-1)?.[1]?.body))).toEqual({ assetId: 'V313-001', studentId: '12345678', category: 'Instructional' })
+    await service.checkout('student', { assetId: 'V313-001', borrowerId: '12345678', category: 'Instructional', classEndsAt: '2026-11-23T09:00:00.000Z', acknowledged: true })
+    expect(JSON.parse(String(fetchMock.mock.calls.at(-1)?.[1]?.body))).toEqual({ assetId: 'V313-001', studentId: '12345678', category: 'Instructional', classEndsAt: '2026-11-23T09:00:00.000Z', acknowledged: true })
     expect(headersOfLastCall().has('Authorization')).toBe(false)
     const calls = fetchMock.mock.calls.length
-    await expect(service.checkout('auditor', { assetId: 'V313-001', borrowerId: '12345678', category: 'Instructional' })).rejects.toThrow('selected view')
+    await expect(service.checkout('auditor', { assetId: 'V313-001', borrowerId: '12345678', category: 'Instructional', classEndsAt: '2026-11-23T09:00:00.000Z', acknowledged: true })).rejects.toThrow('selected view')
+    expect(fetchMock).toHaveBeenCalledTimes(calls)
+  })
+
+  it('never sends a condition from the student view and sends inspections only as a technician', async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ ok: true }))
+    await service.returnAsset('student', { assetId: 'V313-001', hours: 1, condition: 'Serviceable / Good', remarks: 'Fine.' })
+    expect(JSON.parse(String(fetchMock.mock.calls.at(-1)?.[1]?.body))).toEqual({ assetId: 'V313-001', hours: 1, remarks: 'Fine.' })
+    const calls = fetchMock.mock.calls.length
+    await expect(service.inspectReturn('student', { usageId: 'u', condition: 'Needs Repair', liability: 'Replacement required', notes: 'x' })).rejects.toThrow('selected view')
     expect(fetchMock).toHaveBeenCalledTimes(calls)
   })
 
@@ -186,5 +195,47 @@ describe('private data and endpoint contracts', () => {
     expect(JSON.parse(String(fetchMock.mock.calls.at(-1)?.[1]?.body)).asset.photoDataUrl).toBe('/api/photos/V313-001?v=123')
     await service.saveAsset('technician', { ...asset, photoDataUrl: undefined })
     expect(JSON.parse(String(fetchMock.mock.calls.at(-1)?.[1]?.body)).asset).not.toHaveProperty('photoDataUrl')
+  })
+})
+
+describe('connection failures', () => {
+  it('replaces the raw browser error with a plain offline message', async () => {
+    fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    const error = await service.listAssets('student').catch(e => e)
+    expect(error).toMatchObject({ code: 'NETWORK', message: expect.stringContaining('No connection to the laboratory server') })
+    expect(isConnectionError(error)).toBe(true)
+  })
+
+  it('gives up after the request timeout instead of waiting forever', async () => {
+    vi.useFakeTimers()
+    try {
+      fetchMock.mockImplementationOnce((_url, init) => new Promise((_resolve, reject) => { init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError'))) }))
+      const pending = service.listAssets('student').catch(e => e)
+      await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS)
+      expect(await pending).toMatchObject({ code: 'TIMEOUT', message: expect.stringContaining('took too long') })
+    } finally { vi.useRealTimers() }
+  })
+})
+
+
+describe('diagnostics in the browser', () => {
+  it('records failed requests with code and reference, and appends them to the message', async () => {
+    clearDiagnostics()
+    fetchMock.mockResolvedValueOnce(jsonResponse({ error: 'The laboratory database cannot be reached right now.', code: 'DB_UNAVAILABLE', requestId: 'req_0123456789' }, 503))
+    const error = await service.listAssets('student').catch((e: unknown) => e)
+    expect(describeError(error, '')).toBe('The laboratory database cannot be reached right now. (Code DB_UNAVAILABLE · Ref req_0123456789)')
+    expect(recentDiagnostics()[0]).toMatchObject({ method: 'GET', route: '/assets', status: 503, code: 'DB_UNAVAILABLE', requestId: 'req_0123456789' })
+  })
+  it('records network failures as NETWORK with status 0', async () => {
+    clearDiagnostics()
+    fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    await service.listAssets('student').catch(() => undefined)
+    expect(recentDiagnostics()[0]).toMatchObject({ status: 0, code: 'NETWORK' })
+  })
+  it('returns a down report instead of throwing when the health check cannot reach the API', async () => {
+    fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    await expect(checkHealth()).resolves.toMatchObject({ status: 'down', checks: [{ name: 'api', ok: false, code: 'NETWORK' }] })
+    fetchMock.mockResolvedValueOnce(jsonResponse({ status: 'down', time: 't', requestId: 'r', version: {}, checks: [{ name: 'database', ok: false, code: 'DB_UNAVAILABLE', detail: '' }] }, 503))
+    await expect(checkHealth()).resolves.toMatchObject({ status: 'down', checks: [{ code: 'DB_UNAVAILABLE' }] })
   })
 })

@@ -17,7 +17,7 @@ do $$ begin
   if not public.lms_is_technician() then raise exception 'QA: technician role/session were not recognized'; end if;
   perform public.lms_save_asset(jsonb_build_object(
     'id', current_setting('lms.test_asset'), 'name', 'SQL integration test instrument', 'model', 'TEST', 'manufacturer', 'Synthetic',
-    'serial', current_setting('lms.test_asset') || '-SERIAL', 'room', 'V313', 'purchasedOn', ((now() at time zone 'Asia/Manila')::date - interval '6 years')::date,
+    'serial', current_setting('lms.test_asset') || '-SERIAL', 'amoNumber', current_setting('lms.test_asset') || '-AMO', 'room', 'V313', 'purchasedOn', ((now() at time zone 'Asia/Manila')::date - interval '6 years')::date,
     'lastCalibratedOn', ((now() at time zone 'Asia/Manila')::date - interval '3 years')::date, 'status', 'Available', 'condition', 'Serviceable / Good', 'remarks', 'Transaction-only synthetic fixture.'
   ), 'remove', null);
   begin
@@ -51,7 +51,17 @@ do $$ declare result jsonb; begin
   result := public.lms_assets(current_setting('lms.test_token'));
   if not exists (select 1 from jsonb_array_elements(result) a where a->>'id' = current_setting('lms.test_asset') and (a->>'calibrationDue')::boolean and (a->>'replacementRecommended')::boolean) then
     raise exception 'QA: exact-anniversary lifecycle flags failed'; end if;
-  perform public.lms_checkout(current_setting('lms.test_token'), current_setting('lms.test_asset'), 'SQL-STUDENT-ID', 'Thesis/Research');
+  begin
+    perform public.lms_checkout(current_setting('lms.test_token'), current_setting('lms.test_asset'), 'SQL-STUDENT-ID', 'Thesis/Research', now() + interval '1 hour', false);
+    raise exception 'QA: checkout without the borrowing agreement was accepted';
+  exception when invalid_parameter_value then null; end;
+  begin
+    perform public.lms_checkout(current_setting('lms.test_token'), current_setting('lms.test_asset'), 'SQL-STUDENT-ID', 'Thesis/Research', now() - interval '1 minute', true);
+    raise exception 'QA: checkout with a due time in the past was accepted';
+  exception when invalid_parameter_value then null; end;
+  perform public.lms_checkout(current_setting('lms.test_token'), current_setting('lms.test_asset'), 'SQL-STUDENT-ID', 'Thesis/Research', now() + interval '1 hour', true);
+  if not exists (select 1 from jsonb_array_elements(public.lms_assets(current_setting('lms.test_token'))) a where a->>'id' = current_setting('lms.test_asset') and a ? 'dueAt' and a->>'amoNumber' = current_setting('lms.test_asset') || '-AMO') then
+    raise exception 'QA: catalog did not show the due time and AMO number'; end if;
   begin
     perform public.lms_checkout(current_setting('lms.test_token'), current_setting('lms.test_asset'), 'SECOND-STUDENT', 'Others');
     raise exception 'QA: duplicate active checkout was accepted';
@@ -70,7 +80,13 @@ do $$ declare result jsonb; begin
     perform public.lms_return(current_setting('lms.test_token'), current_setting('lms.test_asset'), 0.26, 'Serviceable / Good', 'Just over the allowance.');
     raise exception 'QA: hours over the 0.25 h allowance were accepted';
   exception when invalid_parameter_value then null; end;
-  perform public.lms_return(current_setting('lms.test_token'), current_setting('lms.test_asset'), 0.25, 'Minor Wear', 'Returned after a synthetic test.');
+  perform public.lms_return(current_setting('lms.test_token'), current_setting('lms.test_asset'), 0.25, null, 'Returned after a synthetic test.');
+  result := public.lms_history(current_setting('lms.test_token'), current_setting('lms.test_asset'));
+  if result->0 ? 'inspectedAt' or result->0->>'condition' <> 'Serviceable / Good' or result->0->>'dueAt' is null then raise exception 'QA: a student return did not wait for technician inspection'; end if;
+  begin
+    perform public.lms_inspect_return((result->0->>'id')::uuid, 'Needs Repair', 'Reimbursement required', 'Broken probe.');
+    raise exception 'QA: anonymous terminal inspected a return';
+  exception when insufficient_privilege then null; end;
 end; $$;
 reset role;
 select set_config('request.jwt.claims', jsonb_build_object('sub', current_setting('lms.test_uid'), 'role', 'authenticated', 'session_id', current_setting('lms.test_session'))::text, true);
@@ -79,6 +95,15 @@ set local role authenticated;
 do $$ declare result jsonb; draft jsonb; report jsonb; row_data jsonb; today date := (now() at time zone 'Asia/Manila')::date; begin
   result := public.lms_technician_history(current_setting('lms.test_asset'));
   if jsonb_array_length(result) <> 1 or result->0->>'borrowerId' <> 'SQL-STUDENT-ID' or (result->0->>'hours')::numeric <> 0.25 then raise exception 'QA: private linkage or returned utilization failed'; end if;
+  begin
+    perform public.lms_inspect_return((result->0->>'id')::uuid, 'Needs Repair', 'Reimbursement required', '');
+    raise exception 'QA: a reimbursement without notes was accepted';
+  exception when invalid_parameter_value then null; end;
+  perform public.lms_inspect_return((result->0->>'id')::uuid, 'Minor Wear', 'Reimbursement required', 'Cracked knob; replace before next term.');
+  select a into draft from jsonb_array_elements(public.lms_assets(null)) a where a->>'id' = current_setting('lms.test_asset');
+  if draft->>'condition' <> 'Minor Wear' then raise exception 'QA: inspection did not update the equipment condition'; end if;
+  result := public.lms_history(null, current_setting('lms.test_asset'));
+  if result->0->>'liability' <> 'Reimbursement required' or result->0->>'liabilityNotes' not like 'Cracked knob%' or result->0->>'inspectedAt' is null or result::text like '%SQL-STUDENT-ID%' then raise exception 'QA: inspection result was not visible without identity'; end if;
   report := public.lms_reports(today, today, 'V313');
   select a into row_data from jsonb_array_elements(report) a where a->>'Unit' like '%' || current_setting('lms.test_asset') || '%';
   if row_data is null or (select count(*) from jsonb_object_keys(row_data)) <> 5

@@ -1,12 +1,44 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
-import type { Asset, Category, Condition, LaboratoryRoom, ReportRow, Role, TechnicianUsage, Usage } from './domain'
+import type { Asset, Category, Condition, LaboratoryRoom, Liability, ReportRow, Role, TechnicianUsage, Usage } from './domain'
 import type { RoomLayout, TagBinding, TrackingSnapshot } from './tracking'
 
 export type LabSession = { unlocked: boolean; expiresAt?: string }
 type AccessErrorCode = 'TERMINAL_LOCKED' | 'TECHNICIAN_REQUIRED'
 export class ServiceError extends Error {
-  constructor(message: string, public readonly status: number, public readonly code?: string) { super(message); this.name = 'ServiceError' }
+  constructor(message: string, public readonly status: number, public readonly code?: string, public readonly requestId?: string) { super(message); this.name = 'ServiceError' }
 }
+
+/** Diagnostics: the last errors this browser saw, newest first. Kept in memory only (no Student IDs are recorded). */
+export type DiagnosticEvent = { at: string; method: string; route: string; status: number; code: string; requestId?: string; message: string; ms: number }
+export const DIAGNOSTIC_LOG_SIZE = 25
+const diagnosticEvents: DiagnosticEvent[] = []
+const diagnosticListeners = new Set<() => void>()
+export function recentDiagnostics(): readonly DiagnosticEvent[] { return diagnosticEvents }
+export function onDiagnostics(listener: () => void) { diagnosticListeners.add(listener); return () => { diagnosticListeners.delete(listener) } }
+export function clearDiagnostics() { diagnosticEvents.length = 0; for (const listener of diagnosticListeners) listener() }
+function recordDiagnostic(event: DiagnosticEvent) {
+  diagnosticEvents.unshift({ ...event, route: event.route.replace(/([?&](assetId|from|to)=)[^&]*/g, '$1…') })
+  diagnosticEvents.length = Math.min(diagnosticEvents.length, DIAGNOSTIC_LOG_SIZE)
+  for (const listener of diagnosticListeners) listener()
+}
+/** Short reference line for an error message, e.g. "Code DB_UNAVAILABLE · Ref req_1a2b3c4d5e". */
+export function errorReference(cause: unknown): string {
+  if (!(cause instanceof ServiceError) || !cause.code) return ''
+  return `Code ${cause.code}${cause.requestId ? ` · Ref ${cause.requestId}` : ''}`
+}
+
+/** Message for display: the error text followed by its code and reference, when the server supplied them. */
+export function describeError(cause: unknown, fallback: string): string {
+  const message = cause instanceof Error ? cause.message : fallback, reference = errorReference(cause)
+  return reference ? `${message} (${reference})` : message
+}
+
+export type HealthCheck = { name: string; ok: boolean; ms?: number; code?: string; detail: string }
+export type HealthReport = { status: 'ok' | 'down'; time: string; requestId: string; version: Record<string, string>; checks: HealthCheck[]; latencyMs: number }
+
+export const REQUEST_TIMEOUT_MS = 15_000
+/** The request may have reached the server even though no answer came back. */
+export function isConnectionError(error: unknown) { return error instanceof ServiceError && (error.code === 'NETWORK' || error.code === 'TIMEOUT') }
 
 let authClient: SupabaseClient | undefined
 let accessToken: string | null = null
@@ -38,15 +70,17 @@ function supabaseAuth() {
   return authClient
 }
 
-async function responseError(response: Response, generation: number): Promise<never> {
-  const body = await response.json().catch(() => ({})) as { error?: string; code?: string }
+async function responseError(response: Response, generation: number, method: string, path: string, started: number): Promise<never> {
+  const body = await response.json().catch(() => ({})) as { error?: string; code?: string; requestId?: string }
+  const requestId = body.requestId ?? response.headers.get('X-Request-Id') ?? undefined
+  recordDiagnostic({ at: new Date().toISOString(), method, route: path, status: response.status, code: body.code ?? `HTTP_${response.status}`, requestId, message: body.error ?? '', ms: Math.round(performance.now() - started) })
   checkGeneration(generation)
   const message = (body.error || `The laboratory service returned an error (${response.status}).`).replace(/borrower id/gi, 'Student ID')
   if ([401, 403].includes(response.status) && (body.code === 'TERMINAL_LOCKED' || body.code === 'TECHNICIAN_REQUIRED')) {
     accessToken = null
     for (const listener of accessListeners) listener(body.code)
   }
-  throw new ServiceError(message, response.status, body.code)
+  throw new ServiceError(message, response.status, body.code ?? `HTTP_${response.status}`, requestId)
 }
 
 async function request(path: string, init: RequestInit = {}, token: string | null = accessToken) {
@@ -54,9 +88,21 @@ async function request(path: string, init: RequestInit = {}, token: string | nul
   const headers = new Headers(init.headers)
   if (init.body) headers.set('Content-Type', 'application/json')
   if (token) headers.set('Authorization', `Bearer ${token}`)
-  const response = await fetch(`/api${path}`, { ...init, headers, credentials: 'same-origin', cache: 'no-store' })
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
+  const method = init.method ?? 'GET', started = performance.now()
+  let response: Response
+  try {
+    response = await fetch(`/api${path}`, { ...init, headers, credentials: 'same-origin', cache: 'no-store', signal: controller.signal })
+  } catch {
+    const error = controller.signal.aborted
+      ? new ServiceError('The laboratory server took too long to answer. Check the network and try again.', 0, 'TIMEOUT')
+      : new ServiceError('No connection to the laboratory server. Check the network and try again.', 0, 'NETWORK')
+    recordDiagnostic({ at: new Date().toISOString(), method, route: path, status: 0, code: error.code!, message: error.message, ms: Math.round(performance.now() - started) })
+    throw error
+  } finally { clearTimeout(timer) }
   checkGeneration(generation)
-  if (!response.ok) return responseError(response, generation)
+  if (!response.ok) return responseError(response, generation, method, path, started)
   return response
 }
 
@@ -67,6 +113,21 @@ async function json<T>(path: string, init: RequestInit = {}, token: string | nul
   const body = await response.json() as T
   checkGeneration(generation)
   return body
+}
+
+/** Public health check (no sign-in needed). A 503 still carries the report, so it is returned, not thrown. */
+export async function checkHealth(): Promise<HealthReport> {
+  const started = performance.now(), controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
+  try {
+    const response = await fetch('/api/health', { cache: 'no-store', credentials: 'same-origin', signal: controller.signal })
+    const body = await response.json() as Omit<HealthReport, 'latencyMs'>
+    return { ...body, latencyMs: Math.round(performance.now() - started) }
+  } catch {
+    const code = controller.signal.aborted ? 'TIMEOUT' : 'NETWORK'
+    return { status: 'down', time: new Date().toISOString(), requestId: '', version: {}, latencyMs: Math.round(performance.now() - started),
+      checks: [{ name: 'api', ok: false, code, detail: code === 'TIMEOUT' ? 'The API did not answer within 15 s.' : 'The browser could not reach the API (offline, DNS or blocked).' }] }
+  } finally { clearTimeout(timer) }
 }
 
 export function hasTechnicianAccess() { return Boolean(accessToken) }
@@ -147,13 +208,19 @@ export const service = {
     // Auditor previews use the public history endpoint: no identity linkage is returned.
     return json(`/history${params}`, {}, role === 'technician' ? accessToken : null)
   },
-  async checkout(role: Role, input: { assetId: string; borrowerId: string; category: Category }): Promise<void> {
+  async checkout(role: Role, input: { assetId: string; borrowerId: string; category: Category; classEndsAt: string; acknowledged: boolean }): Promise<void> {
     allow(role, ['student', 'technician'])
-    await json('/checkout', { method: 'POST', body: JSON.stringify({ assetId: input.assetId, studentId: input.borrowerId, category: input.category }) }, roleToken(role))
+    await json('/checkout', { method: 'POST', body: JSON.stringify({ assetId: input.assetId, studentId: input.borrowerId, category: input.category, classEndsAt: input.classEndsAt, acknowledged: input.acknowledged }) }, roleToken(role))
   },
-  async returnAsset(role: Role, input: { assetId: string; hours: number; condition: Condition; remarks: string }): Promise<void> {
+  /** Students omit the condition; a technician inspects the equipment afterwards. */
+  async returnAsset(role: Role, input: { assetId: string; hours: number; condition?: Condition; remarks: string }): Promise<void> {
     allow(role, ['student', 'technician'])
-    await json('/return', { method: 'POST', body: JSON.stringify(input) }, roleToken(role))
+    const body = role === 'technician' ? input : { assetId: input.assetId, hours: input.hours, remarks: input.remarks }
+    await json('/return', { method: 'POST', body: JSON.stringify(body) }, roleToken(role))
+  },
+  async inspectReturn(role: Role, input: { usageId: string; condition: Condition; liability: Liability; notes: string }): Promise<void> {
+    allow(role, ['technician'])
+    await json('/inspect', { method: 'POST', body: JSON.stringify(input) })
   },
   async saveAsset(role: Role, input: Asset): Promise<void> {
     allow(role, ['technician'])

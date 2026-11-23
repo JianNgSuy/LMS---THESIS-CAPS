@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { MAX_ASSET_PHOTO_DATA_URL_LENGTH, DEFAULT_RETURN_REMARKS, returnRemarks, addDaysISO, calibrationDueDate, durationToHours, formatDuration, REPORT_COLUMNS, buildReportRows, categoryTotals, inclusiveDateRange, lifecycleFlags, localDateISO, maxReturnHours, parseLocalDate, reportToCsv, type Asset, type LaboratoryRoom, type Usage } from './domain'
+import { MAX_ASSET_PHOTO_DATA_URL_LENGTH, DEFAULT_RETURN_REMARKS, DEFAULT_STUDENT_RETURN_REMARKS, returnRemarks, awaitingInspection, classEndToday, dueFromClassEnd, hasOutstandingLiability, isOverdue, publicUsage, type TechnicianUsage, isValidStudentId, addDaysISO, calibrationDueDate, durationToHours, formatDuration, REPORT_COLUMNS, buildReportRows, categoryTotals, inclusiveDateRange, lifecycleFlags, localDateISO, maxReturnHours, parseLocalDate, reportToCsv, type Asset, type LaboratoryRoom, type Usage } from './domain'
 import { MockService } from './mock-service'
 import { createSeed } from './seed'
 
@@ -69,7 +69,7 @@ describe('mock API role boundaries and state transitions', () => {
     const service = new MockService(false, () => clock)
     const available = (await service.listAssets('student')).find((entry) => entry.status === 'Available')!
     const initial = categoryTotals((await service.listHistory('student', available.id)))
-    await service.checkout('student', { assetId: available.id, borrowerId: 'PRIVATE-123', category: 'Thesis/Research' })
+    await service.checkout('student', { assetId: available.id, borrowerId: 'PRIV-20261234', category: 'Thesis/Research' })
     clock = new Date(now.getTime() + 3 * 3_600_000)
     expect((await service.listAssets('student')).find((entry) => entry.id === available.id)?.status).toBe('In Use')
     await expect(service.checkout('student', { assetId: available.id, borrowerId: 'SECOND', category: 'Others' })).rejects.toThrow('Only available')
@@ -78,7 +78,7 @@ describe('mock API role boundaries and state transitions', () => {
     expect(JSON.stringify(history)).not.toContain('PRIVATE-123')
     expect(categoryTotals(history)['Thesis/Research']).toBe(initial['Thesis/Research'] + 2.75)
     expect((await service.listAssets('student')).find((entry) => entry.id === available.id)?.status).toBe('Available')
-    expect((await service.listHistory('technician', available.id)).at(-1)).toMatchObject({ borrowerId: 'PRIVATE-123', checkedOutAt: now.toISOString(), returnedAt: clock.toISOString() })
+    expect((await service.listHistory('technician', available.id)).at(-1)).toMatchObject({ borrowerId: 'PRIV-20261234', checkedOutAt: now.toISOString(), returnedAt: clock.toISOString() })
   })
 
   it('rejects unauthorized writes and report access before changing state', async () => {
@@ -98,7 +98,7 @@ describe('mock API role boundaries and state transitions', () => {
     let clock = now
     const service = new MockService(false, () => clock)
     const available = (await service.listAssets('student')).find((entry) => entry.status === 'Available')!
-    await service.checkout('student', { assetId: available.id, borrowerId: 'CAP-TEST', category: 'Instructional' })
+    await service.checkout('student', { assetId: available.id, borrowerId: '20261235', category: 'Instructional' })
     clock = new Date(now.getTime() + 90 * 60_000)
     await expect(service.returnAsset('student', { assetId: available.id, hours: 1_000_000, condition: 'Serviceable / Good', remarks: 'Too many hours.' })).rejects.toThrow('at most 1.75 h')
     await expect(service.returnAsset('student', { assetId: available.id, hours: 1.76, condition: 'Serviceable / Good', remarks: 'Just over.' })).rejects.toThrow('cannot exceed')
@@ -109,7 +109,7 @@ describe('mock API role boundaries and state transitions', () => {
   it('validates missing identities, positive finite hours and duplicate serialized equipment', async () => {
     const service = new MockService(false, () => now)
     const assets = await service.listAssets('technician')
-    await expect(service.checkout('student', { assetId: assets[0].id, borrowerId: ' ', category: 'Instructional' })).rejects.toThrow('Borrower ID')
+    await expect(service.checkout('student', { assetId: assets[0].id, borrowerId: ' ', category: 'Instructional' })).rejects.toThrow('valid student ID')
     const active = assets.find((entry) => entry.status === 'In Use')!
     for (const hours of [0, -2, Infinity, NaN]) await expect(service.returnAsset('student', { assetId: active.id, hours, condition: 'Serviceable / Good', remarks: 'Good.' })).rejects.toThrow('positive')
     await expect(service.saveAsset('technician', { ...asset, serial: assets[0].serial })).rejects.toThrow('serial number')
@@ -246,10 +246,54 @@ describe('usability helpers', () => {
   })
 })
 
+describe('student ID format', () => {
+  it('accepts DLSU student numbers and the prefixed lab-record format', () => {
+    for (const id of ['12345678', ' 12345678 ', 'abcd-12345678', 'CPE-20261234']) expect(isValidStudentId(id)).toBe(true)
+  })
+  it('rejects text, short, long and truncated-looking IDs', () => {
+    for (const id of ['', '1234', '123456789', '1'.repeat(101), 'student', '1234-5678', 'ABCD-1234']) expect(isValidStudentId(id)).toBe(false)
+  })
+})
+
+describe('technician feedback rules (Integration Review A-2 to A-5)', () => {
+  it('sets the due time 15 minutes before the class ends', () => {
+    const now = new Date(2026, 10, 23, 13, 0)
+    const ends = classEndToday('15:30', now)!
+    expect(new Date(ends).getHours()).toBe(15)
+    expect(dueFromClassEnd(ends)!.getTime()).toBe(new Date(2026, 10, 23, 15, 15).getTime())
+    expect(classEndToday('25:00', now)).toBeNull()
+    expect(classEndToday('', now)).toBeNull()
+    expect(dueFromClassEnd('15:30')).toBeNull()
+  })
+
+  it('flags open checkouts past their due time and returns waiting for inspection', () => {
+    const now = new Date('2026-11-23T08:00:00Z')
+    expect(isOverdue({ dueAt: '2026-11-23T07:59:00Z' }, now)).toBe(true)
+    expect(isOverdue({ dueAt: '2026-11-23T08:30:00Z' }, now)).toBe(false)
+    expect(isOverdue({ dueAt: '2026-11-23T07:00:00Z', returnedAt: '2026-11-23T07:30:00Z' }, now)).toBe(false)
+    expect(isOverdue({}, now)).toBe(false)
+    expect(awaitingInspection({ returnedAt: '2026-11-23T07:30:00Z' })).toBe(true)
+    expect(awaitingInspection({ returnedAt: '2026-11-23T07:30:00Z', inspectedAt: '2026-11-23T07:40:00Z' })).toBe(false)
+    expect(hasOutstandingLiability({ liability: 'Reimbursement required' })).toBe(true)
+    expect(hasOutstandingLiability({ liability: 'Settled' })).toBe(false)
+  })
+
+  it('keeps the public usage shape free of the student ID but includes the student notice', () => {
+    const shaped = publicUsage({ id: 'u', assetId: 'A', category: 'Others', checkedOutAt: '2026-11-23T01:00:00Z', returnedAt: '2026-11-23T02:00:00Z', hours: 1, condition: 'Needs Repair', remarks: 'r', liability: 'Replacement required', liabilityNotes: 'Replace probe.', inspectedAt: '2026-11-23T02:10:00Z', dueAt: '2026-11-23T01:45:00Z', borrowerId: 'SECRET-1' } as TechnicianUsage)
+    expect(JSON.stringify(shaped)).not.toContain('SECRET-1')
+    expect(shaped).toMatchObject({ liability: 'Replacement required', liabilityNotes: 'Replace probe.', dueAt: '2026-11-23T01:45:00Z' })
+  })
+})
+
 describe('default return remarks', () => {
-  it('uses a remark matching the condition only when none is entered', () => {
+  it('uses a remark matching the condition only when a technician enters none', () => {
     expect(returnRemarks('Minor Wear', '   ')).toBe(DEFAULT_RETURN_REMARKS['Minor Wear'])
     expect(returnRemarks('Needs Repair', '')).toMatch(/repair/i)
     expect(returnRemarks('Serviceable / Good', ' Loose probe tip ')).toBe('Loose probe tip')
+  })
+  it('gives students a default that does not claim a condition', () => {
+    expect(returnRemarks(null, '')).toBe(DEFAULT_STUDENT_RETURN_REMARKS)
+    expect(DEFAULT_STUDENT_RETURN_REMARKS).not.toMatch(/good|wear|repair/i)
+    expect(returnRemarks(null, 'Cable is loose')).toBe('Cable is loose')
   })
 })

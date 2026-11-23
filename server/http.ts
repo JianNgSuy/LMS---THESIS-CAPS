@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 export class ApiError extends Error {
-  constructor(public status: number, message: string, public code?: string) { super(message) }
+  constructor(public status: number, message: string, public code?: string, public dbCode?: string) { super(message) }
 }
 export const TERMINAL_COOKIE = 'lms_terminal'
 export const MAX_BODY_BYTES = 750_000
@@ -23,7 +23,9 @@ export function checkOrigin(req: IncomingMessage) {
 }
 export async function readJson(req: IncomingMessage & { body?: unknown }): Promise<Record<string, unknown>> {
   if (!req.headers['content-type']?.startsWith('application/json')) throw new ApiError(415, 'Send this request as JSON.')
-  let value: unknown = req.body
+  let value: unknown
+  // On Vercel, reading req.body parses the JSON and throws on a malformed body.
+  try { value = req.body } catch { throw new ApiError(400, 'The request contains invalid JSON.', 'INVALID_JSON') }
   if (value === undefined) {
     const chunks: Buffer[] = []; let bytes = 0
     for await (const chunk of req) {
@@ -34,7 +36,7 @@ export async function readJson(req: IncomingMessage & { body?: unknown }): Promi
     value = Buffer.concat(chunks).toString('utf8')
   }
   if (Buffer.byteLength(typeof value === 'string' ? value : JSON.stringify(value) ?? '') > MAX_BODY_BYTES) throw new ApiError(413, 'This upload is too large. Choose a smaller photo.')
-  if (typeof value === 'string') { try { value = JSON.parse(value) } catch { throw new ApiError(400, 'The request contains invalid JSON.') } }
+  if (typeof value === 'string') { try { value = JSON.parse(value) } catch { throw new ApiError(400, 'The request contains invalid JSON.', 'INVALID_JSON') } }
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new ApiError(400, 'The request must contain a JSON object.')
   return value as Record<string, unknown>
 }

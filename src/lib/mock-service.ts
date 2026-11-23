@@ -1,4 +1,4 @@
-import { ASSET_STATUSES, CATEGORIES, CONDITIONS, LABORATORIES, MAX_ASSET_PHOTO_DATA_URL_LENGTH, buildReportRows, inclusiveDateRange, lifecycleFlags, localDateISO, maxReturnHours, returnHoursLimitMessage, parseLocalDate, publicUsage, type Asset, type Category, type Condition, type LaboratoryRoom, type Role, type TechnicianUsage, type Usage } from './domain'
+import { ASSET_STATUSES, CATEGORIES, CONDITIONS, LABORATORIES, MAX_ASSET_PHOTO_DATA_URL_LENGTH, STUDENT_ID_MESSAGE, buildReportRows, isValidStudentId, inclusiveDateRange, lifecycleFlags, localDateISO, maxReturnHours, returnHoursLimitMessage, parseLocalDate, publicUsage, type Asset, type Category, type Condition, type LaboratoryRoom, type Role, type TechnicianUsage, type Usage } from './domain'
 import { createSeed, type DemoState } from './seed'
 
 const PUBLIC_STORAGE_KEY = 'v313-demo-state-v1'
@@ -100,8 +100,7 @@ export class MockService {
     this.authorize(role, ['student', 'technician'])
     const asset = this.asset(input.assetId)
     if (asset.status !== 'Available') throw new Error('Only available assets can be checked out.')
-    if (!input.borrowerId.trim()) throw new Error('Borrower ID is required.')
-    if (input.borrowerId.trim().length > 100) throw new Error('Borrower ID must be 100 characters or fewer.')
+    if (!isValidStudentId(input.borrowerId)) throw new Error(STUDENT_ID_MESSAGE)
     if (!CATEGORIES.includes(input.category)) throw new Error('Choose a valid usage category.')
     const id = globalThis.crypto?.randomUUID?.() ?? `USE-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
     this.state.history.push({ id, assetId: asset.id, category: input.category, checkedOutAt: this.clock().toISOString(), hours: 0, condition: asset.condition, remarks: '' })

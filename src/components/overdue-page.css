@@ -1,0 +1,23 @@
+/* Overdue & notices page and the borrowing agreement (technician feedback F-4 to F-7). Uses the Fluent dark tokens. */
+.overdue-page { display: grid; gap: 28px; }
+.overdue-page h2 { display: flex; align-items: center; gap: 8px; color: var(--fg-1); }
+.overdue-count { min-width: 28px; padding: 2px 8px; border-radius: var(--radius-circular); background: var(--bg-3); color: var(--fg-2); font-size: 12px; font-weight: 600; text-align: center; }
+.overdue-empty { margin: 0; padding: 14px 16px; border: 1px dashed var(--stroke-2); border-radius: var(--radius-md); color: var(--fg-3); font-size: 13px; }
+.overdue-list { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.overdue-list li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 16px; align-items: center; padding: 12px 16px; border: 1px solid var(--stroke-2); border-left: 4px solid var(--stroke-1); border-radius: var(--radius-md); background: var(--bg-1); }
+.overdue-list li.is-late { border-left-color: var(--status-danger); }
+.overdue-list li.is-notice { border-left-color: var(--status-warning); }
+.overdue-list li > button { grid-column: 2; grid-row: 1 / span 3; }
+.overdue-main { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
+.overdue-main strong { color: var(--fg-1); font-size: 14px; }
+.overdue-main span { color: var(--fg-3); font-size: 12px; }
+.overdue-meta { display: flex; flex-wrap: wrap; gap: 4px 14px; color: var(--fg-2); font-size: 12px; }
+.overdue-late { display: inline-flex; align-items: center; gap: 4px; color: var(--status-danger-fg); font-weight: 600; }
+.overdue-list li.is-notice .overdue-late { color: var(--status-warning-fg); }
+.overdue-note { grid-column: 1; margin: 0; color: var(--fg-2); font-size: 12px; line-height: 1.5; }
+.overdue-borrower { color: var(--brand-fg); }
+.history-overdue { color: var(--status-danger-fg) !important; }
+.borrowing-agreement { margin: 16px 0 4px; padding: 12px 14px; border: 1px solid var(--status-warning-stroke); border-radius: var(--radius-md); background: var(--status-warning-bg); font-size: 12.5px; }
+.borrowing-agreement strong { color: var(--fg-1); }
+.borrowing-agreement p { margin: 4px 0 8px; color: var(--status-warning-fg); line-height: 1.5; }
+@media (max-width: 640px) { .overdue-list li { grid-template-columns: 1fr; } .overdue-list li > button { grid-column: 1; grid-row: auto; justify-self: start; } }

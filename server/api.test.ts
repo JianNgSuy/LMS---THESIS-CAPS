@@ -9,6 +9,8 @@ vi.mock('./database', () => mocks)
 import handler from '../api/index'
 
 const terminalToken = 'a'.repeat(64)
+const classEndsAt = () => new Date(Date.now() + 2 * 3_600_000).toISOString()
+const usageId = '0b6c3f1e-2d4a-4b8c-9e1f-3a5d7c9b1e2f'
 const renewedToken = 'b'.repeat(64)
 const anonymousClient = { access: 'anonymous' }
 const technicianClient = { access: 'technician' }
@@ -145,7 +147,7 @@ describe('terminal authorization and private API responses', () => {
 
 describe('mutation boundaries and request validation', () => {
   it.each(['https://other.example', 'https://lab.example.attacker.example', 'null', ''])('rejects untrusted or missing action origins before any database call (%s)', async origin => {
-    const result = await request('checkout', { method: 'POST', headers: { origin }, body: { assetId: 'V313-001', studentId: 'PRIVATE-123', category: 'Instructional' } })
+    const result = await request('checkout', { method: 'POST', headers: { origin }, body: { assetId: 'V313-001', studentId: 'abcd-20261234', category: 'Instructional' } })
     expect(result.status).toBe(403)
     expect(result.json().code).toBe('BAD_ORIGIN')
     expect(mocks.database).not.toHaveBeenCalled()
@@ -153,11 +155,59 @@ describe('mutation boundaries and request validation', () => {
   })
 
   it('sends student checkout only through its token-gated RPC and does not echo the student ID', async () => {
-    const result = await request('checkout', { method: 'POST', body: { assetId: 'V313-001', studentId: 'PRIVATE-123', category: 'Thesis/Research' } })
+    const ends = classEndsAt()
+    const result = await request('checkout', { method: 'POST', body: { assetId: 'V313-001', studentId: 'abcd-20261234', category: 'Thesis/Research', classEndsAt: ends, acknowledged: true } })
     expect(result.status).toBe(200)
     expect(result.json()).toEqual({ ok: true })
-    expect(result.text()).not.toContain('PRIVATE-123')
-    expect(mocks.rpc).toHaveBeenCalledWith(anonymousClient, 'lms_checkout', { p_terminal_token: terminalToken, p_asset_id: 'V313-001', p_student_id: 'PRIVATE-123', p_category: 'Thesis/Research' })
+    expect(result.text()).not.toContain('abcd-20261234')
+    expect(mocks.rpc).toHaveBeenCalledWith(anonymousClient, 'lms_checkout', { p_terminal_token: terminalToken, p_asset_id: 'V313-001', p_student_id: 'ABCD-20261234', p_category: 'Thesis/Research', p_due_at: new Date(new Date(ends).getTime() - 15 * 60_000).toISOString(), p_acknowledged: true })
+  })
+
+  it.each([undefined, false, 'yes'])('rejects checkout until the borrowing agreement is accepted (%s)', async acknowledged => {
+    const result = await request('checkout', { method: 'POST', body: { assetId: 'V313-001', studentId: '12345678', category: 'Instructional', classEndsAt: classEndsAt(), acknowledged } })
+    expect(result.status).toBe(400)
+    expect(result.json().error).toContain('borrowing agreement')
+    expect(mocks.rpc).not.toHaveBeenCalled()
+  })
+
+  it.each([undefined, 'not a time', '15:30', new Date(Date.now() + 10 * 60_000).toISOString(), new Date(Date.now() - 3_600_000).toISOString()])('rejects a missing, invalid or too-soon class end time (%s)', async ends => {
+    const result = await request('checkout', { method: 'POST', body: { assetId: 'V313-001', studentId: '12345678', category: 'Instructional', classEndsAt: ends, acknowledged: true } })
+    expect(result.status).toBe(400)
+    expect(mocks.rpc).not.toHaveBeenCalled()
+  })
+
+  it('records a student return without a condition, through the terminal only', async () => {
+    const result = await request('return', { method: 'POST', body: { assetId: 'V313-001', hours: 1, remarks: 'Fine.' } })
+    expect(result.status).toBe(200)
+    expect(mocks.technician).not.toHaveBeenCalled()
+    expect(mocks.rpc).toHaveBeenCalledWith(anonymousClient, 'lms_return', { p_terminal_token: terminalToken, p_asset_id: 'V313-001', p_hours: 1, p_condition: null, p_remarks: 'Fine.' })
+  })
+
+  it('requires a technician to record a condition with the return', async () => {
+    const denied = await request('return', { method: 'POST', body: { assetId: 'V313-001', hours: 1, condition: 'Needs Repair', remarks: 'Bent pin.' } })
+    expect(denied.status).toBe(401)
+    expect(mocks.rpc.mock.calls.some(call => call[1] === 'lms_return')).toBe(false)
+    const allowed = await request('return', { method: 'POST', technician: true, body: { assetId: 'V313-001', hours: 1, condition: 'Needs Repair', remarks: 'Bent pin.' } })
+    expect(allowed.status).toBe(200)
+    expect(mocks.rpc).toHaveBeenCalledWith(technicianClient, 'lms_return', expect.objectContaining({ p_condition: 'Needs Repair' }))
+  })
+
+  it('saves a technician inspection and validates its fields', async () => {
+    const body = { usageId, condition: 'Needs Repair', liability: 'Reimbursement required', notes: 'Cracked knob.' }
+    expect((await request('inspect', { method: 'POST', body })).status).toBe(401)
+    const result = await request('inspect', { method: 'POST', technician: true, body })
+    expect(result.status).toBe(200)
+    expect(mocks.rpc).toHaveBeenCalledWith(technicianClient, 'lms_inspect_return', { p_usage_id: usageId, p_condition: 'Needs Repair', p_liability: 'Reimbursement required', p_notes: 'Cracked knob.' })
+    for (const bad of [{ ...body, usageId: 'x' }, { ...body, condition: 'Broken' }, { ...body, liability: 'Maybe' }, { ...body, notes: 'n'.repeat(2001) }]) {
+      expect((await request('inspect', { method: 'POST', technician: true, body: bad })).status).toBe(400)
+    }
+  })
+
+  it.each(['', '1234', '1'.repeat(101), '12345678x', 'DROP TABLE', 42])('rejects an invalid student ID before checkout (%s)', async studentId => {
+    const result = await request('checkout', { method: 'POST', body: { assetId: 'V313-001', studentId, category: 'Instructional', classEndsAt: classEndsAt(), acknowledged: true } })
+    expect(result.status).toBe(400)
+    expect(result.json().error).toContain('valid student ID')
+    expect(mocks.rpc).not.toHaveBeenCalled()
   })
 
   it.each([0, -1, Infinity, NaN, 1_000_001])('rejects invalid utilized hours before mutation (%s)', async hours => {
