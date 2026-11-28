@@ -1,6 +1,8 @@
 # AMS---THESIS-CAPS
 
-Laboratory Management System for De La Salle University's Computer Engineering laboratories: **V313** and **V302A storage**. The application manages serialized laboratory equipment, borrowing, utilization, calibration, and accreditation reports. It is a software-only implementation.
+Web-Based Laboratory Equipment Management System with Usage Logging, Calibration Tracking, and Role-Based Privacy
+
+Laboratory Management System for De La Salle University's Computer Engineering laboratories: **V313**. The application manages serialized laboratory equipment, borrowing, utilization, calibration, and accreditation reports. It is a software-only implementation.
 
 ## Application and architecture
 
