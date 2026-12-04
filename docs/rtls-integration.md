@@ -60,7 +60,7 @@ The chapters specify semantic fields, but not an exact serialized cloud schema.
 This is the application's proposed wire contract; adapt the bridge when the real
 gateway JSON is finalized. Raw v3 anchor records are **not** this cloud packet.
 The asset identifier is resolved from the registered tag-to-asset mapping; radio
-and position samples never include Student IDs or borrower names.
+and position samples never include borrower codes, student IDs or borrower names.
 
 ```json
 {

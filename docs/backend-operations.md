@@ -5,9 +5,9 @@ This document describes the connected application for CpE Laboratory **V313** an
 ## Using the laboratory browser
 
 1. A technician signs in to unlock the browser. The temporary, authorized demonstration account is **username `technician`, password `technician`**. The client maps that username to the Supabase Auth email alias `technician@lms.invalid`; the password is verified by Supabase, not by frontend code. Provisioning the Auth user and its technician role is separate from the equipment seed.
-2. Technician mode permits equipment management, calibration workflows, private Student ID linkage, and reports. Auditor mode is a read-only preview opened under the authenticated technician session; it does not create another account. Its history responses exclude Student IDs.
+2. Technician mode permits equipment management, calibration workflows, private borrower-code linkage, and reports. Auditor mode is a read-only preview opened under the authenticated technician session; it does not create another account. Its history responses exclude borrower codes.
 3. Switch to Student mode for borrowing and returns. This immediately clears the technician token, private history, open workflows, and report state. Students have no account. Choosing Technician or Auditor again prompts for technician credentials.
-4. Students enter their **Student ID** at checkout and select a usage category to confirm. They leave their physical student ID with the technician as a laboratory procedure. The application does not add a separate physical-ID tracking or approval workflow.
+4. Students enter the six-character **borrower code** from their borrowing form at checkout and select a usage category to confirm. No student ID is asked for or stored by the application.
 5. Use **Close lab session** when the browser should stop accepting student transactions. It locks the interface, revokes the terminal capability on the server, and clears its cookie. If closure cannot be confirmed, the locked screen says **“Unable to close the server session. Retry closing it before leaving this browser.”** Use its retry button. A non-secret, tab-local pending-closure flag prevents a reload from reopening that tab after a failed closure.
 
 The terminal capability lasts **eight hours**, subject to earlier revocation. Its raw token is in the `lms_terminal` HttpOnly, SameSite=Strict browser-session cookie; HTTPS deployments also set Secure. The database stores a hash, issuer, expiry, and revocation metadata. JavaScript does not read the cookie. Closing a browser is not a reliable substitute for closing the lab session because browsers can restore session cookies.
@@ -19,7 +19,7 @@ Technician credentials and JWTs are never persisted in localStorage or sessionSt
 - **Equipment numbers:** each unit has a DLSU AMO serial number (required for new equipment) and a product serial number. The AMO number appears in the inventory, search and the report Unit column.
 - **Due time:** only Instructional checkouts ask for the time the class ends. The equipment is due 15 minutes earlier, per the student handbook, and late Instructional checkouts appear on **Overdue & notices**. Thesis/Research and Others checkouts have no due time. Every checkout still needs the borrowing agreement.
 - **Borrowing agreement:** the student must accept the liability statement before checkout. The acceptance time is stored with the checkout.
-- **Condition:** students do not grade the condition. A returned unit waits under **Returns to inspect** until a technician records its condition and, if needed, a replacement or reimbursement status with notes. Students see the status and notes on **Overdue & notices**, without any Student ID.
+- **Condition:** students do not grade the condition. A returned unit waits under **Returns to inspect** until a technician records its condition and, if needed, a replacement or reimbursement status with notes. Students see the status and notes on **Overdue & notices**, without any borrower code.
 
 ## Technician accounts (A-1)
 
@@ -34,7 +34,7 @@ To remove access, delete the user or its `private.lms_user_roles` row. Change th
 ## Records, privacy, and equipment photos
 
 - Equipment, transactions, and categorized utilization hours are persisted in Supabase and are shared across connected browsers. There is no reset-demo control for the shared database.
-- Student identities and their usage links live in separate private tables. Public/student history, auditor preview history, and accreditation exports exclude those identities. Technician history retains the internal JSON key `borrowerId` for compatibility; the visible label is **Student ID**.
+- Borrower codes and their usage links live in separate private tables (`lms_borrower_codes`, `lms_usage_borrowers`). Public/student history, auditor preview history, and accreditation exports exclude those codes. Technician history retains the internal JSON key `borrowerId` for compatibility; the visible label is **Borrower code**.
 - Deleting an available asset performs a **soft deletion**. Permanent usage history and the asset record remain; its ID and serial number stay reserved. Historical reports include removed equipment when it has returned usage in the selected period. Its equipment photo is removed on deletion.
 - Photos start blank. Upload, change, or remove them through **Edit details** or **Add equipment**. Browser processing normalizes supported raster uploads to compact JPEGs while preserving aspect ratio. Fixed display frames use a centered cover fit. The current limit is 10 MB input, 40 megapixels decoded, and a normalized data URL of at most 500,000 characters.
 - Photo data is stored separately in the RLS-protected `public.lms_asset_photos` SQL table. Catalog responses contain a versioned `/api/photos/<asset-id>?v=...` pointer. The server validates the terminal before returning image bytes with private/no-store caching. Saving an existing pointer keeps the photo; a new data URL replaces it; removing the photo clears it.
@@ -52,8 +52,8 @@ All routes are same-origin under `/api`. Mutation requests are checked against t
 | `DELETE /session` | Optional T | Revoke/clear the terminal; safe to retry. |
 | `GET /assets` | T | Active equipment catalog for both rooms. |
 | `GET /history?assetId=...` | T | Identity-free history; asset filter is optional. |
-| `GET /history?private=1&assetId=...` | T + J | Technician history with private Student ID linkage. |
-| `POST /checkout` | T | Record `{assetId, studentId, category, classEndsAt, acknowledged: true}` atomically. The due time is `classEndsAt` minus 15 minutes. |
+| `GET /history?private=1&assetId=...` | T + J | Technician history with private borrower-code linkage. |
+| `POST /checkout` | T | Record `{assetId, borrowerCode, category, classEndsAt, acknowledged: true}` atomically. The due time is `classEndsAt` minus 15 minutes. |
 | `POST /return` | T | Record `{assetId, hours, remarks}` and complete the active checkout. The return waits for a technician inspection. |
 | `POST /return` with `condition` | T + J | Technician return that records the condition and inspects it in one step. |
 | `POST /inspect` | T + J | Record `{usageId, condition, liability, notes}` for a returned checkout. `liability` is None, Replacement required, Reimbursement required or Settled. |

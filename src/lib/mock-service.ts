@@ -1,8 +1,10 @@
-import { ASSET_STATUSES, CATEGORIES, CONDITIONS, LABORATORIES, MAX_ASSET_PHOTO_DATA_URL_LENGTH, STUDENT_ID_MESSAGE, buildReportRows, isValidStudentId, inclusiveDateRange, lifecycleFlags, localDateISO, maxReturnHours, returnHoursLimitMessage, parseLocalDate, publicUsage, type Asset, type Category, type Condition, type LaboratoryRoom, type Role, type TechnicianUsage, type Usage } from './domain'
+import { ASSET_STATUSES, CATEGORIES, CONDITIONS, LABORATORIES, MAX_ASSET_PHOTO_DATA_URL_LENGTH, BORROWER_CODE_MESSAGE, buildReportRows, isValidBorrowerCode, normalizeBorrowerCode, inclusiveDateRange, lifecycleFlags, localDateISO, maxReturnHours, returnHoursLimitMessage, parseLocalDate, publicUsage, type Asset, type Category, type Condition, type LaboratoryRoom, type Role, type TechnicianUsage, type Usage } from './domain'
 import { createSeed, type DemoState } from './seed'
 
 const PUBLIC_STORAGE_KEY = 'v313-demo-state-v1'
-const PRIVATE_STORAGE_KEY = 'v313-demo-borrowers-v1'
+const PRIVATE_STORAGE_KEY = 'v313-demo-borrowers-v2'
+/** Earlier demo builds stored student IDs under this key; it is deleted on load. */
+const LEGACY_PRIVATE_STORAGE_KEY = 'v313-demo-borrowers-v1'
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T
 
 function validatePhoto(value: string | undefined): string | undefined {
@@ -28,6 +30,7 @@ export class MockService {
     this.state = createSeed(clock())
     if (persist && typeof sessionStorage !== 'undefined') {
       try {
+        sessionStorage.removeItem(LEGACY_PRIVATE_STORAGE_KEY)
         const stored = sessionStorage.getItem(PUBLIC_STORAGE_KEY)
         const links = sessionStorage.getItem(PRIVATE_STORAGE_KEY)
         if (stored && links) {
@@ -100,11 +103,11 @@ export class MockService {
     this.authorize(role, ['student', 'technician'])
     const asset = this.asset(input.assetId)
     if (asset.status !== 'Available') throw new Error('Only available assets can be checked out.')
-    if (!isValidStudentId(input.borrowerId)) throw new Error(STUDENT_ID_MESSAGE)
+    if (!isValidBorrowerCode(input.borrowerId)) throw new Error(BORROWER_CODE_MESSAGE)
     if (!CATEGORIES.includes(input.category)) throw new Error('Choose a valid usage category.')
     const id = globalThis.crypto?.randomUUID?.() ?? `USE-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
     this.state.history.push({ id, assetId: asset.id, category: input.category, checkedOutAt: this.clock().toISOString(), hours: 0, condition: asset.condition, remarks: '' })
-    this.state.borrowers.push({ usageId: id, borrowerId: input.borrowerId.trim() })
+    this.state.borrowers.push({ usageId: id, borrowerId: normalizeBorrowerCode(input.borrowerId) })
     asset.status = 'In Use'
     this.store()
   }

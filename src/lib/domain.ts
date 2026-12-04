@@ -12,11 +12,14 @@ export const BORROWING_AGREEMENT = 'I am responsible for this equipment while it
 export const LABORATORIES = ['V313', 'V302A'] as const
 export type LaboratoryRoom = (typeof LABORATORIES)[number]
 export const MAX_ASSET_PHOTO_DATA_URL_LENGTH = 500_000
-/** DLSU student number (8 digits), optionally with the 2-6 letter prefix used on older lab records (e.g. ABCD-12345678). */
-export const STUDENT_ID_PATTERN = /^(?:[A-Z]{2,6}-)?\d{8}$/
-export const STUDENT_ID_MESSAGE = 'Enter a valid student ID: 8 digits, e.g. 12345678.'
-export function normalizeStudentId(value: string) { return value.trim().toUpperCase() }
-export function isValidStudentId(value: string) { return STUDENT_ID_PATTERN.test(normalizeStudentId(value)) }
+/**
+ * Random six-character borrower code (letters and digits), issued on the paper borrowing form.
+ * It is not derived from a student number, and no student ID is collected or stored.
+ */
+export const BORROWER_CODE_PATTERN = /^[A-Z0-9]{6}$/
+export const BORROWER_CODE_MESSAGE = 'Enter a valid borrower code: 6 letters or digits, e.g. K7Q2MX.'
+export function normalizeBorrowerCode(value: string) { return value.trim().toUpperCase() }
+export function isValidBorrowerCode(value: string) { return BORROWER_CODE_PATTERN.test(normalizeBorrowerCode(value)) }
 
 export interface Asset {
   id: string

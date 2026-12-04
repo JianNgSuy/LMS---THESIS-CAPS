@@ -11,7 +11,7 @@ For a different empty project, apply the reviewed migration once. It creates the
 - A technician opens an eight-hour terminal capability. Its raw 256-bit random token is returned once to the Node API, which stores it in a Secure, HttpOnly, SameSite browser-session cookie. The database retains only SHA-256, expiry, issuer and revocation metadata. Students do not receive Supabase accounts or technician JWTs.
 - Anonymous terminals receive no table privileges. Gated private SECURITY DEFINER bodies validate the terminal capability on every call and return only explicit identity-free shapes. Public RPC wrappers remain SECURITY INVOKER. Technician reads retain RLS under the user's JWT; authenticated users receive no direct table-write grants.
 - This is a narrow amendment to ADR AD-2/AD-3 for the subsequently approved anonymous student terminal: anonymous calls have no user JWT, so capability-checked private functions perform only the approved student operations. Technician writes also use private functions with an active-session/technician assertion, preserving atomic state transitions and preventing direct Data API writes from bypassing them. These functions intentionally have owner privileges; fixed empty search paths, explicit grants, identity projections and integration assertions bound that privilege. No service-role key is used by Node or browser.
-- Student ID collection is separate from utilization records. Students hand over their physical ID as a laboratory procedure; there is no added software approval workflow. Technician history retains the existing `borrowerId` response key for frontend compatibility; its UI label is Student ID.
+- No student ID is collected or stored. Checkout stores only a six-character borrower code (`^[A-Z0-9]{6}$`), kept apart from utilization records. Technician history retains the existing `borrowerId` response key for frontend compatibility; its UI label is Borrower code. Migration `20261204120000_borrower_code_only.sql` permanently deletes any student IDs stored by earlier versions.
 - Photos begin blank. A separate table stores compact validated JPEG, PNG or WebP data URLs; the upload UI normalizes photos to JPEG. Catalog responses contain only `/api/photos/<encoded-asset-id>?v=<version>` pointers. A gated single-photo request supplies the bytes to Node; the Node response must use private/no-store caching.
 
 ## RPC contracts
@@ -27,7 +27,7 @@ All mutation functions return void. Student-capable calls accept a terminal toke
 | `lms_assets` | `p_terminal_token` | Asset array with computed lifecycle flags and photo pointers |
 | `lms_history` | `p_terminal_token`, nullable `p_asset_id` | Identity-free usage array |
 | `lms_technician_history` | nullable `p_asset_id` | Usage array with `borrowerId` |
-| `lms_checkout` | `p_terminal_token`, `p_asset_id`, `p_student_id`, `p_category` | void |
+| `lms_checkout` | `p_terminal_token`, `p_asset_id`, `p_student_id` (holds the borrower code; name kept for compatibility), `p_category` | void |
 | `lms_return` | `p_terminal_token`, `p_asset_id`, `p_hours`, `p_condition`, `p_remarks` | void |
 | `lms_save_asset` | `p_asset`, `p_photo_action` (`keep` / `replace` / `remove`), nullable `p_photo_data` | void |
 | `lms_delete_asset` | `p_asset_id` | void |
@@ -40,7 +40,7 @@ Report boundaries are inclusive local calendar dates in Asia/Manila. Removed equ
 
 ## Verification and rollback
 
-`tests/integration.sql` exercises the real database functions and grants inside a transaction. It creates temporary synthetic Auth user/session records without passwords, verifies terminal gating and privacy, checkout/return/calibration, room reports, photos, ID retention and JWT-session revocation, then rolls everything back. Run it as the project database owner after applying the migration. It reports only assertion success, never student IDs or terminal secrets. A failed assertion must be investigated before deployment.
+`tests/integration.sql` exercises the real database functions and grants inside a transaction. It creates temporary synthetic Auth user/session records without passwords, verifies terminal gating and privacy, checkout/return/calibration, room reports, photos, borrower-code retention and JWT-session revocation, then rolls everything back. Run it as the project database owner after applying the migration. It reports only assertion success, never borrower codes or terminal secrets. A failed assertion must be investigated before deployment.
 
 `seed.sql` is an optional initial development seed containing the existing ten synthetic instruments, 30 returned sessions and two active sessions. It refuses to run against any existing inventory and never creates Auth accounts, technician roles or equipment photos. Its transaction rolls back on failure. Do not use reset/seed against a live laboratory project.
 

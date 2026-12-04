@@ -27,12 +27,12 @@ from calendar c cross join (values
   ('V313-LGA-010','Logic Analyzer','16861A','Keysight','MY56002091','V302A',interval '1 year 70 days',interval '90 days','Available','Serviceable / Good','Acquisition self-check passed; ready for use.',null,null)
 ) v(id,name,model,manufacturer,serial,room,purchase_age,calibration_age,status,condition,remarks,start_offset,return_offset);
 
-with numbered as (select a.*, row_number() over (order by a.id) as n from public.lms_assets a), fixture_students as (
-  select 'DEMO-' || (20240000 + (a.n - 1) * 100 + s.n)::text as student_id
+with numbered as (select a.*, row_number() over (order by a.id) as n from public.lms_assets a), fixture_codes as (
+  select 'DM' || lpad(((a.n - 1) * 100 + s.n)::text, 4, '0') as borrower_code
   from numbered a cross join generate_series(1, 3) s(n)
-  union all select 'DEMO-20240042' union all select 'DEMO-20240043'
-) insert into private.lms_student_identities(id, student_id)
-select md5('lms-demo-student-' || student_id)::uuid, student_id from fixture_students;
+  union all select 'DM0042' union all select 'DM0043'
+) insert into private.lms_borrower_codes(id, borrower_code)
+select md5('lms-demo-borrower-' || borrower_code)::uuid, borrower_code from fixture_codes;
 
 with numbered as (select a.*, row_number() over (order by a.id) as n from public.lms_assets a), fixtures as (
   select a.*, s.n as session_n, ((now() at time zone 'Asia/Manila')::date - (15 + (s.n - 1) * 12 + (a.n - 1))::integer) as usage_date
@@ -47,9 +47,9 @@ select md5('lms-demo-use-' || id || '-' || session_n::text)::uuid, id,
 from fixtures;
 
 with numbered as (select a.*, row_number() over (order by a.id) as n from public.lms_assets a)
-insert into private.lms_usage_students(usage_id, student_identity_id)
+insert into private.lms_usage_borrowers(usage_id, borrower_code_id)
 select md5('lms-demo-use-' || a.id || '-' || s.n::text)::uuid,
-  md5('lms-demo-student-DEMO-' || (20240000 + (a.n - 1) * 100 + s.n)::text)::uuid
+  md5('lms-demo-borrower-DM' || lpad(((a.n - 1) * 100 + s.n)::text, 4, '0'))::uuid
 from numbered a cross join generate_series(1, 3) s(n);
 
 insert into public.lms_usage(id, asset_id, category, checked_out_at, condition)
@@ -57,9 +57,9 @@ select md5('lms-demo-active-' || a.id)::uuid, a.id,
   case when a.id = 'V313-FGN-003' then 'Instructional' else 'Thesis/Research' end,
   now() - interval '1 hour', a.condition
 from public.lms_assets a where a.status = 'In Use';
-insert into private.lms_usage_students(usage_id, student_identity_id)
+insert into private.lms_usage_borrowers(usage_id, borrower_code_id)
 select md5('lms-demo-active-' || a.id)::uuid,
-  md5('lms-demo-student-' || case when a.id = 'V313-FGN-003' then 'DEMO-20240042' else 'DEMO-20240043' end)::uuid
+  md5('lms-demo-borrower-' || case when a.id = 'V313-FGN-003' then 'DM0042' else 'DM0043' end)::uuid
 from public.lms_assets a where a.status = 'In Use';
 
 commit;

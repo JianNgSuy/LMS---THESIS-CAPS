@@ -19,7 +19,7 @@ export function lateness(dueAt: string, now = new Date()): string {
 
 /**
  * Overdue & notices (technician feedback F-4, F-6). Students see which equipment is late or has a
- * replacement / reimbursement notice, without any student ID; technicians also see the Student ID
+ * replacement / reimbursement notice, without any borrower code; technicians also see the borrower code
  * and can inspect returns.
  */
 export function OverduePage({ role, assets, history, onOpenWorkflow }: Props) {
@@ -32,7 +32,7 @@ export function OverduePage({ role, assets, history, onOpenWorkflow }: Props) {
   const notices = inRoom.filter(hasOutstandingLiability).sort((a, b) => (b.returnedAt ?? '').localeCompare(a.returnedAt ?? ''))
   const technician = role === 'technician'
   const label = (asset: Asset) => <><strong>{asset.name}</strong><span>{asset.id}{asset.amoNumber ? ` · AMO ${asset.amoNumber}` : ''}</span></>
-  const borrower = (entry: Entry) => technician && 'borrowerId' in entry ? <span className="overdue-borrower">Student ID <strong>{entry.borrowerId}</strong></span> : null
+  const borrower = (entry: Entry) => technician && 'borrowerId' in entry ? <span className="overdue-borrower">Borrower code <strong>{entry.borrowerId}</strong></span> : null
 
   return <div className="overdue-page">
     <section aria-labelledby="overdue-heading">

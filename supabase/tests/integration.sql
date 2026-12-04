@@ -52,31 +52,31 @@ do $$ declare result jsonb; begin
   if not exists (select 1 from jsonb_array_elements(result) a where a->>'id' = current_setting('lms.test_asset') and (a->>'calibrationDue')::boolean and (a->>'replacementRecommended')::boolean) then
     raise exception 'QA: exact-anniversary lifecycle flags failed'; end if;
   begin
-    perform public.lms_checkout(current_setting('lms.test_token'), current_setting('lms.test_asset'), 'SQL-STUDENT-ID', 'Thesis/Research', now() + interval '1 hour', false);
+    perform public.lms_checkout(current_setting('lms.test_token'), current_setting('lms.test_asset'), 'SQLQA1', 'Thesis/Research', now() + interval '1 hour', false);
     raise exception 'QA: checkout without the borrowing agreement was accepted';
   exception when invalid_parameter_value then null; end;
   begin
-    perform public.lms_checkout(current_setting('lms.test_token'), current_setting('lms.test_asset'), 'SQL-STUDENT-ID', 'Thesis/Research', now() - interval '1 minute', true);
+    perform public.lms_checkout(current_setting('lms.test_token'), current_setting('lms.test_asset'), 'SQLQA1', 'Thesis/Research', now() - interval '1 minute', true);
     raise exception 'QA: checkout with a due time in the past was accepted';
   exception when invalid_parameter_value then null; end;
   begin
-    perform public.lms_checkout(current_setting('lms.test_token'), current_setting('lms.test_asset'), 'SQL-STUDENT-ID', 'Instructional', null, true);
+    perform public.lms_checkout(current_setting('lms.test_token'), current_setting('lms.test_asset'), 'SQLQA1', 'Instructional', null, true);
     raise exception 'QA: instructional checkout without a class end time was accepted';
   exception when invalid_parameter_value then null; end;
   -- A non-instructional checkout needs no due time; the block is rolled back so the asset stays available.
   begin
-    perform public.lms_checkout(current_setting('lms.test_token'), current_setting('lms.test_asset'), 'SQL-STUDENT-ID', 'Others', null, true);
+    perform public.lms_checkout(current_setting('lms.test_token'), current_setting('lms.test_asset'), 'SQLQA1', 'Others', null, true);
     raise exception using errcode = 'QA001', message = 'undo the no-due-time checkout';
   exception when sqlstate 'QA001' then null; end;
-  perform public.lms_checkout(current_setting('lms.test_token'), current_setting('lms.test_asset'), 'SQL-STUDENT-ID', 'Thesis/Research', now() + interval '1 hour', true);
+  perform public.lms_checkout(current_setting('lms.test_token'), current_setting('lms.test_asset'), 'SQLQA1', 'Thesis/Research', now() + interval '1 hour', true);
   if not exists (select 1 from jsonb_array_elements(public.lms_assets(current_setting('lms.test_token'))) a where a->>'id' = current_setting('lms.test_asset') and a ? 'dueAt' and a->>'amoNumber' = current_setting('lms.test_asset') || '-AMO') then
     raise exception 'QA: catalog did not show the due time and AMO number'; end if;
   begin
-    perform public.lms_checkout(current_setting('lms.test_token'), current_setting('lms.test_asset'), 'SECOND-STUDENT', 'Others');
+    perform public.lms_checkout(current_setting('lms.test_token'), current_setting('lms.test_asset'), 'SQLQA2', 'Others');
     raise exception 'QA: duplicate active checkout was accepted';
   exception when unique_violation then null; end;
   result := public.lms_history(current_setting('lms.test_token'), current_setting('lms.test_asset'));
-  if result::text like '%borrowerId%' or result::text like '%studentId%' or result::text like '%SQL-STUDENT-ID%' then raise exception 'QA: student history leaked identity'; end if;
+  if result::text like '%borrowerId%' or result::text like '%studentId%' or result::text like '%SQLQA1%' then raise exception 'QA: student history leaked identity'; end if;
   begin
     perform public.lms_return(current_setting('lms.test_token'), current_setting('lms.test_asset'), -1, 'Serviceable / Good', 'Invalid return.');
     raise exception 'QA: negative utilization was accepted';
@@ -103,7 +103,7 @@ select set_config('request.jwt.claims', jsonb_build_object('sub', current_settin
 set local role authenticated;
 do $$ declare result jsonb; draft jsonb; report jsonb; row_data jsonb; today date := (now() at time zone 'Asia/Manila')::date; begin
   result := public.lms_technician_history(current_setting('lms.test_asset'));
-  if jsonb_array_length(result) <> 1 or result->0->>'borrowerId' <> 'SQL-STUDENT-ID' or (result->0->>'hours')::numeric <> 0.25 then raise exception 'QA: private linkage or returned utilization failed'; end if;
+  if jsonb_array_length(result) <> 1 or result->0->>'borrowerId' <> 'SQLQA1' or (result->0->>'hours')::numeric <> 0.25 then raise exception 'QA: private linkage or returned utilization failed'; end if;
   begin
     perform public.lms_inspect_return((result->0->>'id')::uuid, 'Needs Repair', 'Reimbursement required', '');
     raise exception 'QA: a reimbursement without notes was accepted';
@@ -112,7 +112,7 @@ do $$ declare result jsonb; draft jsonb; report jsonb; row_data jsonb; today dat
   select a into draft from jsonb_array_elements(public.lms_assets(null)) a where a->>'id' = current_setting('lms.test_asset');
   if draft->>'condition' <> 'Minor Wear' then raise exception 'QA: inspection did not update the equipment condition'; end if;
   result := public.lms_history(null, current_setting('lms.test_asset'));
-  if result->0->>'liability' <> 'Reimbursement required' or result->0->>'liabilityNotes' not like 'Cracked knob%' or result->0->>'inspectedAt' is null or result::text like '%SQL-STUDENT-ID%' then raise exception 'QA: inspection result was not visible without identity'; end if;
+  if result->0->>'liability' <> 'Reimbursement required' or result->0->>'liabilityNotes' not like 'Cracked knob%' or result->0->>'inspectedAt' is null or result::text like '%SQLQA1%' then raise exception 'QA: inspection result was not visible without identity'; end if;
   report := public.lms_reports(today, today, 'V313');
   select a into row_data from jsonb_array_elements(report) a where a->>'Unit' like '%' || current_setting('lms.test_asset') || '%';
   if row_data is null or (select count(*) from jsonb_object_keys(row_data)) <> 5

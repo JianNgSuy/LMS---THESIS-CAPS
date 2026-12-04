@@ -4,7 +4,7 @@ import { ApiError, checkOrigin, cookieToken, json, photoPayload, readJson, setTe
 import { reportCsv, reportPdf } from '../server/reports.js'
 import { codeForStatus, logRequest, newRequestId, versionInfo } from '../server/diagnostics.js'
 import { trackingPayload, trackingRoom } from '../server/tracking.js'
-import { CATEGORIES, CONDITIONS, LABORATORIES, LIABILITY_STATUSES, STUDENT_ID_MESSAGE, dueFromClassEnd, inclusiveDateRange, isValidStudentId, normalizeStudentId, publicUsage, type Usage, type ReportRow } from '../src/lib/domain.js'
+import { CATEGORIES, CONDITIONS, LABORATORIES, LIABILITY_STATUSES, BORROWER_CODE_MESSAGE, dueFromClassEnd, inclusiveDateRange, isValidBorrowerCode, normalizeBorrowerCode, publicUsage, type Usage, type ReportRow } from '../src/lib/domain.js'
 
 export default async function handler(req: IncomingMessage & { body?: unknown }, res: ServerResponse) {
   const requestId = newRequestId(), started = Date.now()
@@ -98,14 +98,14 @@ export default async function handler(req: IncomingMessage & { body?: unknown },
       const body = await readJson(req)
       if (path === 'checkout') {
         if (!CATEGORIES.includes(body.category as typeof CATEGORIES[number])) throw new ApiError(400, 'Choose a valid usage category.')
-        if (typeof body.studentId !== 'string' || !isValidStudentId(body.studentId)) throw new ApiError(400, STUDENT_ID_MESSAGE)
+        if (typeof body.borrowerCode !== 'string' || !isValidBorrowerCode(body.borrowerCode)) throw new ApiError(400, BORROWER_CODE_MESSAGE)
         if (body.acknowledged !== true) throw new ApiError(400, 'Read and accept the borrowing agreement before checkout.')
         // Only Instructional use is tied to a class, so only it needs the class end time (and a due time).
         const instructional = body.category === 'Instructional'
         const due = instructional && typeof body.classEndsAt === 'string' ? dueFromClassEnd(body.classEndsAt) : null
         if (instructional && !due) throw new ApiError(400, 'Enter the time your class ends.')
         if (due && due.getTime() <= Date.now()) throw new ApiError(400, 'Equipment is due 15 minutes before your class ends. Choose a class end time at least 15 minutes from now.')
-        await rpc(student(), 'lms_checkout', { p_terminal_token: token, p_asset_id: textField(body.assetId, 'Asset ID', 100), p_student_id: normalizeStudentId(body.studentId), p_category: body.category, p_due_at: due ? due.toISOString() : null, p_acknowledged: true })
+        await rpc(student(), 'lms_checkout', { p_terminal_token: token, p_asset_id: textField(body.assetId, 'Asset ID', 100), p_student_id: normalizeBorrowerCode(body.borrowerCode), p_category: body.category, p_due_at: due ? due.toISOString() : null, p_acknowledged: true })
       } else if (path === 'return') {
         if (typeof body.hours !== 'number' || !Number.isFinite(body.hours) || body.hours <= 0 || body.hours > 1_000_000) throw new ApiError(400, 'Utilized hours must be a positive number up to 1,000,000.')
         // Students do not grade the condition (technician feedback F-2): only a signed-in technician may record it with the return.
