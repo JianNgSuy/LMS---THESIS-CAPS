@@ -315,7 +315,7 @@ export default function App() {
             {page === 'dashboard' && shown.length < filtered.length && <div className="mt-6 text-center"><Button variant="ghost" className="text-[11px] text-[#6f8a77]" onClick={() => navigate('equipment')}>View all {assets.length} instruments <ArrowRight size={13} /></Button></div>}
           </>}
         </>}
-        <footer className="footer-note no-print"><span><LockKeyhole size={10} /> {canEdit ? 'Student ID linkage is visible in the technician view.' : 'Student identities are excluded from this view.'}</span></footer>
+        <footer className="footer-note no-print"><span><LockKeyhole size={10} /> {canEdit ? 'Borrower codes are visible in the technician view. No student IDs are stored.' : 'Borrower codes are excluded from this view.'}</span></footer>
       </main>
     </div>
     <div className="workbench-status no-print"><span><Radio size={12} /> {selectedRoom} · {roleLabels[role]} workspace</span><StatusLight report={health.report} /></div>{!loading && !loadError && <UrgentPanel key={selectedRoom + (page === 'map' ? 'map' : 'general')} compact={page === 'map'} assets={assets} room={selectedRoom} today={today} onSelect={asset => setWorkflow({ type: 'details', asset })} onAction={canEdit ? (asset, action) => setWorkflow({ type: action, asset }) : undefined} />}

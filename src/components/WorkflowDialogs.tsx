@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
 import { AlertTriangle, ArrowRight, CalendarDays, Check, LoaderCircle, Package, Upload, Wrench, X } from 'lucide-react'
-import { BORROWING_AGREEMENT, CATEGORIES, CONDITIONS, DEFAULT_RETURN_REMARKS, DEFAULT_STUDENT_RETURN_REMARKS, returnRemarks, LABORATORIES, LIABILITY_STATUSES, RETURN_BEFORE_CLASS_END_MINUTES, addDaysISO, awaitingInspection, classEndToday, dueFromClassEnd, hasOutstandingLiability, isOverdue, calendarDaysUntil, calibrationDueDate, durationToHours, formatDuration, isValidStudentId, lifecycleFlags, localDateISO, maxReturnHours, parseLocalDate, STUDENT_ID_MESSAGE, type Asset, type Category, type Condition, type LaboratoryRoom, type Liability, type Role, type TechnicianUsage, type Usage } from '../lib/domain'
+import { BORROWING_AGREEMENT, CATEGORIES, CONDITIONS, DEFAULT_RETURN_REMARKS, DEFAULT_STUDENT_RETURN_REMARKS, returnRemarks, LABORATORIES, LIABILITY_STATUSES, RETURN_BEFORE_CLASS_END_MINUTES, addDaysISO, awaitingInspection, classEndToday, dueFromClassEnd, hasOutstandingLiability, isOverdue, calendarDaysUntil, calibrationDueDate, durationToHours, formatDuration, isValidBorrowerCode, lifecycleFlags, localDateISO, maxReturnHours, parseLocalDate, BORROWER_CODE_MESSAGE, type Asset, type Category, type Condition, type LaboratoryRoom, type Liability, type Role, type TechnicianUsage, type Usage } from '../lib/domain'
 import { describeError, errorReference, isConnectionError, service } from '../lib/service'
 import { PHOTO_ACCEPT, normalizeEquipmentPhoto } from '../lib/photo'
 import { Button } from './ui/button'
@@ -40,7 +40,7 @@ const titles = {
 }
 
 const descriptions = {
-  checkout: 'Enter your student ID and class end time, accept the borrowing agreement, then choose a category to confirm checkout.',
+  checkout: 'Enter your borrower code and class end time, accept the borrowing agreement, then choose a category to confirm checkout.',
   return: 'Record how long the equipment was used. A technician checks its condition after you return it.',
   calibration: 'Choose when the equipment is due back so the laboratory can track its return.',
   complete: 'Confirm this equipment has returned and record its calibration date.',
@@ -162,8 +162,8 @@ function WorkflowDialog({ workflow, onClose, onOpenWorkflow, role, assets, histo
   function submitCheckout(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!asset) return
-    if (!borrowerId.trim()) { setError('Enter a student ID to continue.'); return }
-    if (!isValidStudentId(borrowerId)) { setError(STUDENT_ID_MESSAGE); return }
+    if (!borrowerId.trim()) { setError('Enter your borrower code to continue.'); return }
+    if (!isValidBorrowerCode(borrowerId)) { setError(BORROWER_CODE_MESSAGE); return }
     if (!agreed) { setError('Read and accept the borrowing agreement to continue.'); return }
     const submitter = (event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null
     const selected = submitter?.value || 'Instructional'
@@ -290,9 +290,9 @@ function WorkflowDialog({ workflow, onClose, onOpenWorkflow, role, assets, histo
               </div>
             </div>}
             <div className="form-field">
-              <Label htmlFor="checkout-borrower">Student ID</Label>
-              <Input id="checkout-borrower" autoFocus autoComplete="off" placeholder="e.g. 12345678" value={borrowerId} onChange={(event) => setBorrowerId(event.target.value)} disabled={busy} required aria-invalid={Boolean(error)} />
-              <p className="field-hint">Your ID is recorded privately and is visible only to laboratory technicians. Leave your physical student ID with the laboratory technician while borrowing equipment.</p>
+              <Label htmlFor="checkout-borrower">Borrower code</Label>
+              <Input id="checkout-borrower" autoFocus autoComplete="off" placeholder="e.g. K7Q2MX" maxLength={6} value={borrowerId} onChange={(event) => setBorrowerId(event.target.value)} disabled={busy} required aria-invalid={Boolean(error)} />
+              <p className="field-hint">Use the six-character code on your borrowing form. It is visible only to laboratory technicians. No student ID is asked for or stored.</p>
             </div>
             <div className="borrowing-agreement" role="note">
               <strong>Borrowing agreement</strong>
@@ -327,13 +327,13 @@ function WorkflowDialog({ workflow, onClose, onOpenWorkflow, role, assets, histo
           </form>}
 
           {workflow.type === 'inspect' && inspectUsage && <form noValidate onSubmit={submitInspect} aria-describedby={error ? 'workflow-error' : undefined}>
-            <p className="field-hint">Checked out {formatTimestamp(inspectUsage.checkedOutAt)}{inspectUsage.returnedAt ? ` · returned ${formatTimestamp(inspectUsage.returnedAt)}` : ''} · {inspectUsage.category}{'borrowerId' in inspectUsage ? ` · Student ID ${inspectUsage.borrowerId}` : ''}</p>
+            <p className="field-hint">Checked out {formatTimestamp(inspectUsage.checkedOutAt)}{inspectUsage.returnedAt ? ` · returned ${formatTimestamp(inspectUsage.returnedAt)}` : ''} · {inspectUsage.category}{'borrowerId' in inspectUsage ? ` · Borrower code ${inspectUsage.borrowerId}` : ''}</p>
             {inspectUsage.remarks && <p className="field-hint">Return remarks: {inspectUsage.remarks}</p>}
             <div className="field-grid">
               <div className="form-field"><Label htmlFor="inspect-condition">Condition after inspection</Label><select id="inspect-condition" className="native-select" value={condition} onChange={(event) => setCondition(event.target.value as Condition)} disabled={busy}>{CONDITIONS.map((value) => <option key={value}>{value}</option>)}</select></div>
               <div className="form-field"><Label htmlFor="inspect-liability">Replacement / reimbursement</Label><select id="inspect-liability" className="native-select" value={liability} onChange={(event) => setLiability(event.target.value as Liability)} disabled={busy}>{LIABILITY_STATUSES.map((value) => <option key={value}>{value}</option>)}</select></div>
             </div>
-            <div className="form-field"><Label htmlFor="inspect-notes">Notes for the student</Label><Textarea id="inspect-notes" rows={3} placeholder="e.g. Cracked probe tip. Replace with the same model or pay ₱850 at the cashier." value={liabilityNotes} onChange={(event) => setLiabilityNotes(event.target.value)} disabled={busy} /><p className="field-hint">Students can read these notes on the Overdue &amp; notices page, next to the equipment. Their student ID is not shown there.</p></div>
+            <div className="form-field"><Label htmlFor="inspect-notes">Notes for the student</Label><Textarea id="inspect-notes" rows={3} placeholder="e.g. Cracked probe tip. Replace with the same model or pay ₱850 at the cashier." value={liabilityNotes} onChange={(event) => setLiabilityNotes(event.target.value)} disabled={busy} /><p className="field-hint">Students can read these notes on the Overdue &amp; notices page, next to the equipment. Their borrower code is not shown there.</p></div>
             {errorMessage}{footer('Save inspection')}
           </form>}
 
@@ -429,7 +429,7 @@ function WorkflowDialog({ workflow, onClose, onOpenWorkflow, role, assets, histo
                 {!entry.returnedAt && entry.dueAt && <p className={isOverdue(entry) ? 'history-overdue' : undefined}>Due {formatTimestamp(entry.dueAt)}{isOverdue(entry) ? ' · Overdue' : ''}</p>}
                 {entry.returnedAt && <p>Returned {formatTimestamp(entry.returnedAt)} · {awaitingInspection(entry) ? 'Awaiting technician inspection' : entry.condition}</p>}
                 {entry.liability && entry.liability !== 'None' && <p className={hasOutstandingLiability(entry) ? 'history-overdue' : undefined}>{entry.liability}{entry.liabilityNotes ? `: ${entry.liabilityNotes}` : ''}</p>}
-                {role === 'technician' && 'borrowerId' in entry && <p className="private-borrower">Student ID: <strong>{entry.borrowerId}</strong></p>}
+                {role === 'technician' && 'borrowerId' in entry && <p className="private-borrower">Borrower code: <strong>{entry.borrowerId}</strong></p>}
                 {role === 'technician' && entry.returnedAt && onOpenWorkflow && <Button type="button" variant="outline" className="mt-1 h-7 text-xs" onClick={() => onOpenWorkflow({ type: 'inspect', asset, usage: entry })}>{awaitingInspection(entry) ? 'Inspect' : 'Update inspection'}</Button>}
               </li>)}</ul>}
             </section>

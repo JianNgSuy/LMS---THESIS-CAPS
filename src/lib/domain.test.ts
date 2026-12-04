@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { MAX_ASSET_PHOTO_DATA_URL_LENGTH, DEFAULT_RETURN_REMARKS, DEFAULT_STUDENT_RETURN_REMARKS, returnRemarks, awaitingInspection, classEndToday, dueFromClassEnd, hasOutstandingLiability, isOverdue, publicUsage, type TechnicianUsage, isValidStudentId, addDaysISO, calibrationDueDate, durationToHours, formatDuration, REPORT_COLUMNS, buildReportRows, categoryTotals, inclusiveDateRange, lifecycleFlags, localDateISO, maxReturnHours, parseLocalDate, reportToCsv, type Asset, type LaboratoryRoom, type Usage } from './domain'
+import { MAX_ASSET_PHOTO_DATA_URL_LENGTH, DEFAULT_RETURN_REMARKS, DEFAULT_STUDENT_RETURN_REMARKS, returnRemarks, awaitingInspection, classEndToday, dueFromClassEnd, hasOutstandingLiability, isOverdue, publicUsage, type TechnicianUsage, isValidBorrowerCode, addDaysISO, calibrationDueDate, durationToHours, formatDuration, REPORT_COLUMNS, buildReportRows, categoryTotals, inclusiveDateRange, lifecycleFlags, localDateISO, maxReturnHours, parseLocalDate, reportToCsv, type Asset, type LaboratoryRoom, type Usage } from './domain'
 import { MockService } from './mock-service'
 import { createSeed } from './seed'
 
@@ -69,16 +69,16 @@ describe('mock API role boundaries and state transitions', () => {
     const service = new MockService(false, () => clock)
     const available = (await service.listAssets('student')).find((entry) => entry.status === 'Available')!
     const initial = categoryTotals((await service.listHistory('student', available.id)))
-    await service.checkout('student', { assetId: available.id, borrowerId: 'PRIV-20261234', category: 'Thesis/Research' })
+    await service.checkout('student', { assetId: available.id, borrowerId: 'PRIV26', category: 'Thesis/Research' })
     clock = new Date(now.getTime() + 3 * 3_600_000)
     expect((await service.listAssets('student')).find((entry) => entry.id === available.id)?.status).toBe('In Use')
-    await expect(service.checkout('student', { assetId: available.id, borrowerId: 'SECOND', category: 'Others' })).rejects.toThrow('Only available')
+    await expect(service.checkout('student', { assetId: available.id, borrowerId: 'SECND2', category: 'Others' })).rejects.toThrow('Only available')
     await service.returnAsset('student', { assetId: available.id, hours: 2.75, condition: 'Minor Wear', remarks: 'Probe jacket has minor wear.' })
     const history = await service.listHistory('student', available.id)
     expect(JSON.stringify(history)).not.toContain('PRIVATE-123')
     expect(categoryTotals(history)['Thesis/Research']).toBe(initial['Thesis/Research'] + 2.75)
     expect((await service.listAssets('student')).find((entry) => entry.id === available.id)?.status).toBe('Available')
-    expect((await service.listHistory('technician', available.id)).at(-1)).toMatchObject({ borrowerId: 'PRIV-20261234', checkedOutAt: now.toISOString(), returnedAt: clock.toISOString() })
+    expect((await service.listHistory('technician', available.id)).at(-1)).toMatchObject({ borrowerId: 'PRIV26', checkedOutAt: now.toISOString(), returnedAt: clock.toISOString() })
   })
 
   it('rejects unauthorized writes and report access before changing state', async () => {
@@ -98,7 +98,7 @@ describe('mock API role boundaries and state transitions', () => {
     let clock = now
     const service = new MockService(false, () => clock)
     const available = (await service.listAssets('student')).find((entry) => entry.status === 'Available')!
-    await service.checkout('student', { assetId: available.id, borrowerId: '20261235', category: 'Instructional' })
+    await service.checkout('student', { assetId: available.id, borrowerId: 'H4RS35', category: 'Instructional' })
     clock = new Date(now.getTime() + 90 * 60_000)
     await expect(service.returnAsset('student', { assetId: available.id, hours: 1_000_000, condition: 'Serviceable / Good', remarks: 'Too many hours.' })).rejects.toThrow('at most 1.75 h')
     await expect(service.returnAsset('student', { assetId: available.id, hours: 1.76, condition: 'Serviceable / Good', remarks: 'Just over.' })).rejects.toThrow('cannot exceed')
@@ -109,7 +109,7 @@ describe('mock API role boundaries and state transitions', () => {
   it('validates missing identities, positive finite hours and duplicate serialized equipment', async () => {
     const service = new MockService(false, () => now)
     const assets = await service.listAssets('technician')
-    await expect(service.checkout('student', { assetId: assets[0].id, borrowerId: ' ', category: 'Instructional' })).rejects.toThrow('valid student ID')
+    await expect(service.checkout('student', { assetId: assets[0].id, borrowerId: ' ', category: 'Instructional' })).rejects.toThrow('valid borrower code')
     const active = assets.find((entry) => entry.status === 'In Use')!
     for (const hours of [0, -2, Infinity, NaN]) await expect(service.returnAsset('student', { assetId: active.id, hours, condition: 'Serviceable / Good', remarks: 'Good.' })).rejects.toThrow('positive')
     await expect(service.saveAsset('technician', { ...asset, serial: assets[0].serial })).rejects.toThrow('serial number')
@@ -182,7 +182,7 @@ describe('mock API role boundaries and state transitions', () => {
       return legacy
     })
     storage.setItem('v313-demo-state-v1', JSON.stringify({ assets: legacyAssets, history: seed.history }))
-    storage.setItem('v313-demo-borrowers-v1', JSON.stringify(seed.borrowers))
+    storage.setItem('v313-demo-borrowers-v2', JSON.stringify(seed.borrowers))
     vi.stubGlobal('sessionStorage', storage)
     const migrated = await new MockService(true, () => now).listAssets('student')
     expect(migrated).toHaveLength(10)
@@ -210,11 +210,11 @@ describe('mock API role boundaries and state transitions', () => {
     await service.reset()
     const original = (await service.listAssets('technician'))[0]
     const originalPublic = storage.getItem('v313-demo-state-v1')
-    const originalPrivate = storage.getItem('v313-demo-borrowers-v1')
+    const originalPrivate = storage.getItem('v313-demo-borrowers-v2')
     const save = storage.setItem
     let failNextPrivateWrite = true
     storage.setItem = (key, value) => {
-      if (key === 'v313-demo-borrowers-v1' && failNextPrivateWrite) {
+      if (key === 'v313-demo-borrowers-v2' && failNextPrivateWrite) {
         failNextPrivateWrite = false
         throw new DOMException('Quota exceeded', 'QuotaExceededError')
       }
@@ -223,7 +223,7 @@ describe('mock API role boundaries and state transitions', () => {
     await expect(service.saveAsset('technician', { ...original, room: 'V302A', photoDataUrl: tinyPng })).rejects.toThrow('Changes were not saved')
     expect((await service.listAssets('technician'))[0]).toEqual(original)
     expect(storage.getItem('v313-demo-state-v1')).toBe(originalPublic)
-    expect(storage.getItem('v313-demo-borrowers-v1')).toBe(originalPrivate)
+    expect(storage.getItem('v313-demo-borrowers-v2')).toBe(originalPrivate)
     expect(originalPublic).not.toContain('borrowerId')
   })
 })
@@ -246,12 +246,12 @@ describe('usability helpers', () => {
   })
 })
 
-describe('student ID format', () => {
-  it('accepts DLSU student numbers and the prefixed lab-record format', () => {
-    for (const id of ['12345678', ' 12345678 ', 'abcd-12345678', 'CPE-20261234']) expect(isValidStudentId(id)).toBe(true)
+describe('borrower code format', () => {
+  it('accepts six letters or digits, in any case and with surrounding spaces', () => {
+    for (const code of ['K7Q2MX', ' k7q2mx ', '000000', 'ABCDEF']) expect(isValidBorrowerCode(code)).toBe(true)
   })
-  it('rejects text, short, long and truncated-looking IDs', () => {
-    for (const id of ['', '1234', '123456789', '1'.repeat(101), 'student', '1234-5678', 'ABCD-1234']) expect(isValidStudentId(id)).toBe(false)
+  it('rejects student numbers and anything that is not six letters or digits', () => {
+    for (const code of ['', 'K7Q2', 'K7Q2MXA', '12345678', 'CPE-20261234', 'K7-Q2M', 'K7Q 2M', '1'.repeat(101)]) expect(isValidBorrowerCode(code)).toBe(false)
   })
 })
 

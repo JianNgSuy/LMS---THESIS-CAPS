@@ -147,44 +147,44 @@ describe('terminal authorization and private API responses', () => {
 
 describe('mutation boundaries and request validation', () => {
   it.each(['https://other.example', 'https://lab.example.attacker.example', 'null', ''])('rejects untrusted or missing action origins before any database call (%s)', async origin => {
-    const result = await request('checkout', { method: 'POST', headers: { origin }, body: { assetId: 'V313-001', studentId: 'abcd-20261234', category: 'Instructional' } })
+    const result = await request('checkout', { method: 'POST', headers: { origin }, body: { assetId: 'V313-001', borrowerCode: 'k7q2mx', category: 'Instructional' } })
     expect(result.status).toBe(403)
     expect(result.json().code).toBe('BAD_ORIGIN')
     expect(mocks.database).not.toHaveBeenCalled()
     expect(mocks.rpc).not.toHaveBeenCalled()
   })
 
-  it('sends student checkout only through its token-gated RPC and does not echo the student ID', async () => {
+  it('sends student checkout only through its token-gated RPC and does not echo the borrower code', async () => {
     const ends = classEndsAt()
-    const result = await request('checkout', { method: 'POST', body: { assetId: 'V313-001', studentId: 'abcd-20261234', category: 'Instructional', classEndsAt: ends, acknowledged: true } })
+    const result = await request('checkout', { method: 'POST', body: { assetId: 'V313-001', borrowerCode: 'k7q2mx', category: 'Instructional', classEndsAt: ends, acknowledged: true } })
     expect(result.status).toBe(200)
     expect(result.json()).toEqual({ ok: true })
-    expect(result.text()).not.toContain('abcd-20261234')
-    expect(mocks.rpc).toHaveBeenCalledWith(anonymousClient, 'lms_checkout', { p_terminal_token: terminalToken, p_asset_id: 'V313-001', p_student_id: 'ABCD-20261234', p_category: 'Instructional', p_due_at: new Date(new Date(ends).getTime() - 15 * 60_000).toISOString(), p_acknowledged: true })
+    expect(result.text()).not.toContain('k7q2mx')
+    expect(mocks.rpc).toHaveBeenCalledWith(anonymousClient, 'lms_checkout', { p_terminal_token: terminalToken, p_asset_id: 'V313-001', p_student_id: 'K7Q2MX', p_category: 'Instructional', p_due_at: new Date(new Date(ends).getTime() - 15 * 60_000).toISOString(), p_acknowledged: true })
   })
 
   it.each(['Thesis/Research', 'Others'])('checks out %s use without a class end time or due time', async category => {
-    const result = await request('checkout', { method: 'POST', body: { assetId: 'V313-001', studentId: '12345678', category, classEndsAt: classEndsAt(), acknowledged: true } })
+    const result = await request('checkout', { method: 'POST', body: { assetId: 'V313-001', borrowerCode: 'K7Q2MX', category, classEndsAt: classEndsAt(), acknowledged: true } })
     expect(result.status).toBe(200)
-    expect(mocks.rpc).toHaveBeenCalledWith(anonymousClient, 'lms_checkout', { p_terminal_token: terminalToken, p_asset_id: 'V313-001', p_student_id: '12345678', p_category: category, p_due_at: null, p_acknowledged: true })
+    expect(mocks.rpc).toHaveBeenCalledWith(anonymousClient, 'lms_checkout', { p_terminal_token: terminalToken, p_asset_id: 'V313-001', p_student_id: 'K7Q2MX', p_category: category, p_due_at: null, p_acknowledged: true })
   })
 
   it('still requires the borrowing agreement for non-instructional checkout', async () => {
-    const result = await request('checkout', { method: 'POST', body: { assetId: 'V313-001', studentId: '12345678', category: 'Others' } })
+    const result = await request('checkout', { method: 'POST', body: { assetId: 'V313-001', borrowerCode: 'K7Q2MX', category: 'Others' } })
     expect(result.status).toBe(400)
     expect(result.json().error).toContain('borrowing agreement')
     expect(mocks.rpc).not.toHaveBeenCalled()
   })
 
   it.each([undefined, false, 'yes'])('rejects checkout until the borrowing agreement is accepted (%s)', async acknowledged => {
-    const result = await request('checkout', { method: 'POST', body: { assetId: 'V313-001', studentId: '12345678', category: 'Instructional', classEndsAt: classEndsAt(), acknowledged } })
+    const result = await request('checkout', { method: 'POST', body: { assetId: 'V313-001', borrowerCode: 'K7Q2MX', category: 'Instructional', classEndsAt: classEndsAt(), acknowledged } })
     expect(result.status).toBe(400)
     expect(result.json().error).toContain('borrowing agreement')
     expect(mocks.rpc).not.toHaveBeenCalled()
   })
 
   it.each([undefined, 'not a time', '15:30', new Date(Date.now() + 10 * 60_000).toISOString(), new Date(Date.now() - 3_600_000).toISOString()])('rejects a missing, invalid or too-soon class end time (%s)', async ends => {
-    const result = await request('checkout', { method: 'POST', body: { assetId: 'V313-001', studentId: '12345678', category: 'Instructional', classEndsAt: ends, acknowledged: true } })
+    const result = await request('checkout', { method: 'POST', body: { assetId: 'V313-001', borrowerCode: 'K7Q2MX', category: 'Instructional', classEndsAt: ends, acknowledged: true } })
     expect(result.status).toBe(400)
     expect(mocks.rpc).not.toHaveBeenCalled()
   })
@@ -216,10 +216,10 @@ describe('mutation boundaries and request validation', () => {
     }
   })
 
-  it.each(['', '1234', '1'.repeat(101), '12345678x', 'DROP TABLE', 42])('rejects an invalid student ID before checkout (%s)', async studentId => {
-    const result = await request('checkout', { method: 'POST', body: { assetId: 'V313-001', studentId, category: 'Instructional', classEndsAt: classEndsAt(), acknowledged: true } })
+  it.each(['', 'K7Q2', 'K7Q2MXA', '12345678', 'K7-Q2M', 'DROP TABLE', 42])('rejects an invalid borrower code before checkout (%s)', async borrowerCode => {
+    const result = await request('checkout', { method: 'POST', body: { assetId: 'V313-001', borrowerCode, category: 'Instructional', classEndsAt: classEndsAt(), acknowledged: true } })
     expect(result.status).toBe(400)
-    expect(result.json().error).toContain('valid student ID')
+    expect(result.json().error).toContain('valid borrower code')
     expect(mocks.rpc).not.toHaveBeenCalled()
   })
 

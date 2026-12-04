@@ -8,7 +8,7 @@ export class ServiceError extends Error {
   constructor(message: string, public readonly status: number, public readonly code?: string, public readonly requestId?: string) { super(message); this.name = 'ServiceError' }
 }
 
-/** Diagnostics: the last errors this browser saw, newest first. Kept in memory only (no Student IDs are recorded). */
+/** Diagnostics: the last errors this browser saw, newest first. Kept in memory only (no borrower codes are recorded). */
 export type DiagnosticEvent = { at: string; method: string; route: string; status: number; code: string; requestId?: string; message: string; ms: number }
 export const DIAGNOSTIC_LOG_SIZE = 25
 const diagnosticEvents: DiagnosticEvent[] = []
@@ -75,7 +75,7 @@ async function responseError(response: Response, generation: number, method: str
   const requestId = body.requestId ?? response.headers.get('X-Request-Id') ?? undefined
   recordDiagnostic({ at: new Date().toISOString(), method, route: path, status: response.status, code: body.code ?? `HTTP_${response.status}`, requestId, message: body.error ?? '', ms: Math.round(performance.now() - started) })
   checkGeneration(generation)
-  const message = (body.error || `The laboratory service returned an error (${response.status}).`).replace(/borrower id/gi, 'Student ID')
+  const message = (body.error || `The laboratory service returned an error (${response.status}).`).replace(/borrower id/gi, 'Borrower code')
   if ([401, 403].includes(response.status) && (body.code === 'TERMINAL_LOCKED' || body.code === 'TECHNICIAN_REQUIRED')) {
     accessToken = null
     for (const listener of accessListeners) listener(body.code)
@@ -210,7 +210,7 @@ export const service = {
   },
   async checkout(role: Role, input: { assetId: string; borrowerId: string; category: Category; classEndsAt?: string; acknowledged: boolean }): Promise<void> {
     allow(role, ['student', 'technician'])
-    await json('/checkout', { method: 'POST', body: JSON.stringify({ assetId: input.assetId, studentId: input.borrowerId, category: input.category, classEndsAt: input.classEndsAt, acknowledged: input.acknowledged }) }, roleToken(role))
+    await json('/checkout', { method: 'POST', body: JSON.stringify({ assetId: input.assetId, borrowerCode: input.borrowerId, category: input.category, classEndsAt: input.classEndsAt, acknowledged: input.acknowledged }) }, roleToken(role))
   },
   /** Students omit the condition; a technician inspects the equipment afterwards. */
   async returnAsset(role: Role, input: { assetId: string; hours: number; condition?: Condition; remarks: string }): Promise<void> {

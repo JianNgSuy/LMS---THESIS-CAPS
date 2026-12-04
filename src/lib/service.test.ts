@@ -92,13 +92,13 @@ describe('private data and endpoint contracts', () => {
     }
   })
 
-  it('sends the student ID under the backend checkout contract and blocks auditor changes', async () => {
+  it('sends the borrower code under the backend checkout contract and blocks auditor changes', async () => {
     fetchMock.mockResolvedValue(jsonResponse({ ok: true }))
-    await service.checkout('student', { assetId: 'V313-001', borrowerId: '12345678', category: 'Instructional', classEndsAt: '2026-11-23T09:00:00.000Z', acknowledged: true })
-    expect(JSON.parse(String(fetchMock.mock.calls.at(-1)?.[1]?.body))).toEqual({ assetId: 'V313-001', studentId: '12345678', category: 'Instructional', classEndsAt: '2026-11-23T09:00:00.000Z', acknowledged: true })
+    await service.checkout('student', { assetId: 'V313-001', borrowerId: 'K7Q2MX', category: 'Instructional', classEndsAt: '2026-11-23T09:00:00.000Z', acknowledged: true })
+    expect(JSON.parse(String(fetchMock.mock.calls.at(-1)?.[1]?.body))).toEqual({ assetId: 'V313-001', borrowerCode: 'K7Q2MX', category: 'Instructional', classEndsAt: '2026-11-23T09:00:00.000Z', acknowledged: true })
     expect(headersOfLastCall().has('Authorization')).toBe(false)
     const calls = fetchMock.mock.calls.length
-    await expect(service.checkout('auditor', { assetId: 'V313-001', borrowerId: '12345678', category: 'Instructional', classEndsAt: '2026-11-23T09:00:00.000Z', acknowledged: true })).rejects.toThrow('selected view')
+    await expect(service.checkout('auditor', { assetId: 'V313-001', borrowerId: 'K7Q2MX', category: 'Instructional', classEndsAt: '2026-11-23T09:00:00.000Z', acknowledged: true })).rejects.toThrow('selected view')
     expect(fetchMock).toHaveBeenCalledTimes(calls)
   })
 

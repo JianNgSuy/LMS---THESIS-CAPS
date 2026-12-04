@@ -16,7 +16,7 @@ The connected application supports:
 - One selected room at a time, scoping inventory, counts, maintenance, urgent items, and reports. Technicians assign the room in Add/Edit details.
 - Blank photo frames and technician upload/change/remove actions. Photos preserve their proportions during normalization and fill the frame with a centered cover fit.
 - A collapsible corner panel for overdue calibration returns, repair needs, and calibration-due equipment awaiting servicing. Borrowing deadlines are outside the current scope.
-- Three-action checkout: select Quick checkout, enter **Student ID** in the autofocused field, and select a usage category to confirm. Enter confirms Instructional use.
+- Three-action checkout: select Quick checkout, enter the six-character **borrower code** from the borrowing form in the autofocused field, and select a usage category to confirm. Enter confirms Instructional use.
 - Returns with categorized hours, physical condition, remarks, and permanent usage history. Recorded hours cannot exceed the time since checkout plus a 0.25 h allowance; the return form shows the limit.
 - Calendar-based three-year calibration/five-year replacement flags, calibration transit dates, expected-return countdowns, and calibration completion.
 - SQL-aggregated utilization reports with exactly **Unit**, **Date Purchased**, **Hours Utilized**, **Remarks**, and **Condition**. Node generates CSV with `csv-stringify` and PDF with `pdfmake`.
@@ -33,7 +33,7 @@ Signing in opens an **eight-hour laboratory terminal** through an HttpOnly, Same
 
 Reloading an unlocked browser opens Student mode because technician tokens are not persisted. **Close lab session** revokes terminal access and locks every view. A failed closure keeps the tab locked and provides a retry action. Browser closure alone is not a guaranteed logout because browsers can restore session cookies.
 
-Student IDs are stored separately from public utilization records and are visible only in technician history. Student/auditor responses and reports exclude identity linkage. Students leave their physical student ID with the technician while borrowing; no additional physical-ID tracking or approval workflow is implemented.
+No student ID is asked for or stored anywhere, including technician history. Checkout records only a six-character borrower code (letters or digits, e.g. `K7Q2MX`) taken from the paper borrowing form. Codes are stored separately from public utilization records and are visible only in technician history; student/auditor responses and reports exclude them.
 
 ## Run locally
 
@@ -75,7 +75,7 @@ Current backend verification status:
 
 - TypeScript compilation and production build pass.
 - **87 automated tests pass**, covering domain workflows, privacy, photo handling, session guards, endpoint contracts, report generation, and urgency behavior.
-- Transactional database integration SQL passes, including permissions, terminal capabilities, Student ID separation, workflows, reports, photos, and revoked technician sessions.
+- Transactional database integration SQL passes, including permissions, terminal capabilities, borrower-code separation, workflows, reports, photos, and revoked technician sessions.
 - Live browser verification passes for technician sign-in, student checkout/return, private-history separation, technician reauthentication, and a real PDF download. Live HTTP checks pass for persisted records/photos/calibration, report totals, revoked JWTs, terminal closure, and 50 simultaneous requests for one asset (one checkout accepted, 49 rejected as conflicts). CSV/PDF responses in that local connected run took 586/935 ms; these are observations, not a production guarantee.
 
 These checks do not certify human task time, a 50-user concurrency target, or production uptime. Test those acceptance targets in the intended laboratory environment.
